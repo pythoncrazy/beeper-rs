@@ -17,6 +17,7 @@ pub mod cloud;
 pub mod codec;
 pub mod config;
 pub mod connect;
+pub mod demo;
 mod download;
 pub mod drafts;
 mod error;
@@ -31,6 +32,7 @@ pub mod net;
 pub mod platform;
 pub mod prefs;
 pub mod search;
+pub mod security;
 pub mod storage;
 pub mod store;
 #[cfg(any(test, feature = "stub"))]

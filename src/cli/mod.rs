@@ -589,12 +589,10 @@ pub fn read_json(path: &std::path::Path) -> Res<Option<Map<String, Value>>> {
 /// Writes `value` like upstream: 2-space JSON, a final newline, mode 600.
 pub fn write_json(path: &std::path::Path, value: &Map<String, Value>) -> Res {
     let io = |e: std::io::Error| CliError::bug(format!("{}: {e}", path.display()));
-    std::fs::create_dir_all(path.parent().expect("a config file has a folder")).map_err(io)?;
+    let parent = path.parent().expect("a config file has a folder");
+    beeper_core::security::create_dir(parent).map_err(io)?;
     let text = format!("{}\n", serde_json::to_string_pretty(value).expect("JSON values serialize"));
-    std::fs::write(path, text).map_err(io)?;
-    #[cfg(unix)]
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(io)?;
-    Ok(())
+    beeper_core::security::write_file(path, text.as_bytes()).map_err(io)
 }
 
 pub fn config() -> Res<Map<String, Value>> {

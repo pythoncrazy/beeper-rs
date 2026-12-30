@@ -19,7 +19,7 @@ async fn serve(store: SharedStore) -> u16 {
 async fn call(port: u16, token: &str, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
     let body = body.map_or(String::new(), |b| format!("content-type: application/json\r\ncontent-length: {}\r\n\r\n{b}", b.len()));
     let body = if body.is_empty() { "\r\n".into() } else { body };
-    let req = format!("{method} {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n{body}");
+    let req = format!("{method} {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\nconnection: close\r\n{body}");
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut out = String::new();
@@ -77,7 +77,7 @@ async fn the_proxy_needs_a_token_and_a_started_client() {
     let put = call_json(port, &token, "PUT", "/_matrix/client/v3/user/me/account_data/m.direct", Some("{")).await;
     assert_eq!(put, not_ready);
     for (t, status) in [("", "401"), (token.as_str(), "503")] {
-        let head = format!("POST /_matrix/client/v3/createRoom HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {t}\r\ncontent-type: application/json\r\ncontent-length: 20000000\r\n\r\n");
+        let head = format!("POST /_matrix/client/v3/createRoom HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {t}\r\ncontent-type: application/json\r\ncontent-length: 20000000\r\n\r\n");
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         stream.write_all(head.as_bytes()).await.unwrap();
         let mut out = String::new();

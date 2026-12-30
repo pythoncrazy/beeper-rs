@@ -33,7 +33,7 @@ async fn call(port: u16, method: &str, path: String, body: Value) -> (u16, Value
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let body = if body.is_null() { String::new() } else { body.to_string() };
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer tok\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer tok\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();

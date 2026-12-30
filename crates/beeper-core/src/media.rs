@@ -267,8 +267,8 @@ pub struct Upload {
 pub fn prepare_upload(dir: &Path, bytes: &[u8], f: Upload, rules: &FileRules, sent: Sent) -> Result<(Vec<u8>, Upload), String> {
     let io = |e: std::io::Error| e.to_string();
     let path = dir.join("original").join(safe(&f.name));
-    std::fs::create_dir_all(path.parent().expect("a parent folder")).map_err(io)?;
-    std::fs::write(&path, bytes).map_err(io)?;
+    crate::security::create_dir(path.parent().expect("a parent folder")).map_err(io)?;
+    crate::security::write_file(&path, bytes).map_err(io)?;
     let r = prepare(Upload { path, ..f }, rules, sent, dir).and_then(|u| {
         let u = backfill(u);
         let bytes = std::fs::read(&u.path).map_err(io)?;

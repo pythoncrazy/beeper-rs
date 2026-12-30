@@ -1,8 +1,8 @@
 use crate::config::{
     assert_not_original_beeper_dir, millis_from_rfc3339, now_rfc3339_millis, now_unix_millis, now_unix_secs, rfc3339_from_millis,
-    CentralConfig, DEFAULT_DEVICE_ID, DEFAULT_HOMESERVER, DEFAULT_RECOVERY_CODE, DEFAULT_TOKEN, DEFAULT_USER_ID, SEED_JSON,
-    WS_CHANNEL_CAPACITY,
+    CentralConfig, DEFAULT_DEVICE_ID, DEFAULT_HOMESERVER, DEFAULT_RECOVERY_CODE, DEFAULT_USER_ID, SEED_JSON, WS_CHANNEL_CAPACITY,
 };
+use crate::demo::{new_access_token, DEMO_MARKER, LEGACY_DEMO_TOKEN};
 use crate::matrix::{MediaInfo, Mention, Outgoing, ThreadSend};
 use crate::models::*;
 use crate::Error;
@@ -279,7 +279,7 @@ fn widen_sort_keys() -> String {
 
 fn demo_state() -> BeeperStateRecord {
     BeeperStateRecord {
-        access_token: DEFAULT_TOKEN.to_string(),
+        access_token: new_access_token(),
         device_id: DEFAULT_DEVICE_ID.to_string(),
         user_id: DEFAULT_USER_ID.to_string(),
         homeserver: DEFAULT_HOMESERVER.to_string(),
@@ -720,6 +720,16 @@ pub struct BeeperStore {
     next_seq: i64,
 }
 
+impl Drop for BeeperStore {
+    fn drop(&mut self) {
+        // Truncate the WAL before the last connection closes, so deleted secrets are not left in a sidecar that
+        // outlives this process. A failed checkpoint cannot prevent the process from exiting.
+        if let Ok(db) = self.db.lock() {
+            let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+}
+
 impl BeeperStore {
     pub fn from_config(config: CentralConfig) -> Self {
         let mut store = Self::open(config);
@@ -731,6 +741,8 @@ impl BeeperStore {
     /// settings are complete.
     pub fn open(mut config: CentralConfig) -> Self {
         assert_not_original_beeper_dir(&config.data_dir);
+        crate::security::create_dir(&config.data_dir).expect("create the beeper-rs data dir");
+        crate::security::create_dir(&config.assets_dir).expect("create isolated media dir");
         let logged_out = config.data_dir.join(LOGGED_OUT);
         if logged_out.exists() {
             let gone = |r: std::io::Result<()>| {
@@ -746,9 +758,9 @@ impl BeeperStore {
             }
             std::fs::remove_file(logged_out).expect("remove the logout marker");
         }
-        std::fs::create_dir_all(&config.data_dir).expect("create the beeper-rs data dir");
-        std::fs::create_dir_all(&config.assets_dir).expect("create isolated media dir");
+        crate::security::protect_file(&config.db_path).expect("protect the existing database");
         let conn = Connection::open(&config.db_path).expect("open beeper-rs.db");
+        crate::security::protect_file(&config.db_path).expect("protect the database");
         let sqlite = rusqlite::version_number();
         assert!(
             sqlite >= 3_038_000,
@@ -760,9 +772,11 @@ impl BeeperStore {
              PRAGMA synchronous=NORMAL;
              PRAGMA temp_store=MEMORY;
              PRAGMA mmap_size=268435456;
-             PRAGMA cache_size=-16000;",
+             PRAGMA cache_size=-16000;
+             PRAGMA secure_delete=ON;",
         )
         .expect("configure SQLite");
+        crate::security::protect_sqlite_files(&config.db_path).expect("protect SQLite files");
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).expect("read schema version");
         match version {
             0 => conn
@@ -807,8 +821,15 @@ impl BeeperStore {
         }
         let stored_token = "SELECT value ->> '$.access_token' FROM kv WHERE key = ?1";
         let token: Option<String> = conn.query_row(stored_token, [KEY_STATE], |r| r.get(0)).optional().expect("read the stored token");
-        // A data folder from `--demo` holds the demo account, which must never reach the network.
-        config.demo |= token.as_deref() == Some(DEFAULT_TOKEN);
+        // A marker file keeps a demo profile isolated even after its random token changes. The old fixed token is
+        // only a migration sentinel for data folders made before this isolation.
+        let marker = config.data_dir.join(DEMO_MARKER);
+        if config.demo || marker.exists() || token.as_deref() == Some(LEGACY_DEMO_TOKEN) {
+            config.demo = true;
+            if !marker.exists() {
+                crate::security::write_file(&marker, b"").expect("write the demo marker");
+            }
+        }
         let beeper_state = if config.demo { demo_state() } else { BeeperStateRecord::default() };
         let features = if config.demo { crate::features::Flags::free_plan() } else { crate::features::Flags::default() };
         let mut store = crate::with_defaults!(Self {
@@ -1333,6 +1354,30 @@ impl BeeperStore {
             let asset: StoredAsset = serde_json::from_str(&a).expect("parse stored asset");
             self.assets_by_mxc.insert(asset.mxc_url.clone(), asset.upload_id.clone());
             self.assets.insert(asset.upload_id.clone(), asset);
+        }
+        self.remove_orphan_assets();
+    }
+
+    /// Removes media files whose `assets` row is gone. The media folder belongs to this store only, so an unknown
+    /// regular file is an orphan from a failed delete or an interrupted upload.
+    fn remove_orphan_assets(&self) {
+        let known: HashSet<&str> = self.assets.values().map(|a| a.disk_name.as_str()).collect();
+        let entries = match std::fs::read_dir(&self.config.assets_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => panic!("read the media dir {}: {e}", self.config.assets_dir.display()),
+        };
+        for entry in entries {
+            let entry = entry.expect("read a media entry");
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && entry.file_name().to_string_lossy() != "."
+                && !known.contains(entry.file_name().to_string_lossy().as_ref())
+            {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    panic!("remove the orphan media file {}: {e}", path.display());
+                }
+            }
         }
     }
 
@@ -3772,7 +3817,7 @@ impl BeeperStore {
         let upload_id = self.next_id("upl");
         let safe_name: String = file_name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
         let disk_name = format!("{upload_id}_{safe_name}");
-        std::fs::write(self.config.assets_dir.join(&disk_name), bytes).expect("write uploaded asset to disk");
+        crate::security::write_file(&self.config.assets_dir.join(&disk_name), bytes).expect("write uploaded asset to disk");
         // Desktop's `extractMediaDimensions` reads the size of an image.
         let size = imagesize::blob_size(bytes).ok().filter(|_| mime_type.starts_with("image/"));
         let dim = |n: usize| u32::try_from(n).ok();
@@ -4267,6 +4312,56 @@ mod tests {
         drop(super::BeeperStore::from_config(crate::config::CentralConfig { demo: true, ..config.clone() }));
         let st = super::BeeperStore::from_config(config);
         assert!(st.config.demo && st.signed_in(), "the demo account does not start the Matrix sync");
+    }
+
+    #[test]
+    fn a_demo_folder_has_a_marker_and_a_random_token() {
+        let config = crate::testing::demo_config("demo-marker");
+        let st = super::BeeperStore::from_config(config.clone());
+        assert!(config.data_dir.join(crate::demo::DEMO_MARKER).is_file(), "the demo marker is written");
+        assert_ne!(st.beeper_state.access_token, crate::demo::LEGACY_DEMO_TOKEN, "the demo token is not a known constant");
+        let token = st.beeper_state.access_token.clone();
+        drop(st);
+        let reopened = super::BeeperStore::from_config(crate::config::CentralConfig { demo: false, ..config });
+        assert!(reopened.config.demo, "the marker keeps the folder a demo");
+        assert_eq!(reopened.beeper_state.access_token, token, "reopening does not rotate the stored token");
+    }
+
+    #[test]
+    fn secure_delete_is_on_for_the_store() {
+        let config = crate::testing::demo_config("secure-delete");
+        let st = super::BeeperStore::from_config(config);
+        let enabled: i64 = st.db.lock().unwrap().query_row("PRAGMA secure_delete", [], |r| r.get(0)).unwrap();
+        assert_eq!(enabled, 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_data_folder_and_its_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let config = crate::testing::demo_config("private-files");
+        let mut st = super::BeeperStore::from_config(config.clone());
+        let asset = st.store_uploaded_asset("secret.txt".into(), "text/plain".into(), b"secret".as_slice());
+        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&config.data_dir), 0o700);
+        assert_eq!(mode(&config.assets_dir), 0o700);
+        assert_eq!(mode(&config.db_path), 0o600);
+        assert_eq!(mode(&config.assets_dir.join(&asset.disk_name)), 0o600);
+        drop(st);
+    }
+
+    #[test]
+    fn closing_the_store_truncates_the_wal() {
+        let config = crate::testing::demo_config("wal-checkpoint");
+        let other = rusqlite::Connection::open(&config.db_path).unwrap();
+        {
+            let st = super::BeeperStore::from_config(config.clone());
+            st.exec("UPDATE kv SET value = ?1 WHERE key = ?2", &[&"changed".to_string(), &"synced".to_string()]);
+        }
+        let wal = config.db_path.with_extension("db-wal");
+        let len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+        assert!(len == 0, "the WAL is truncated or absent after the last store closes: {len}");
+        drop(other);
     }
 
     #[test]

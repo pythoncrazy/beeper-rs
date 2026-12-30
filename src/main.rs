@@ -47,6 +47,8 @@ struct Args {
     /// The domain of the Beeper cloud that `--server-env` selects.
     domain: Option<&'static str>,
     demo: bool,
+    /// Explicitly enables Remote Access metadata for a reverse proxy or tunnel. The API still binds loopback.
+    allow_remote: bool,
     /// A `beeper://` link to open, in the running instance if there is one.
     link: Option<String>,
     /// Chromium's `--ozone-platform` or `--ozone-platform-hint` of Desktop: `x11`, `wayland` or `auto`.
@@ -67,11 +69,12 @@ type Set = fn(&mut Args, &str) -> Result<(), String>;
 /// help. Desktop's launchers give a value as `--name=value`, and people give it as `--name value`. Both are valid.
 #[rustfmt::skip]
 #[expect(clippy::unit_arg, reason = "a setter assigns the field in its `Ok`")]
-const FLAGS: [(&[&str], bool, &str, Set); 9] = [
+const FLAGS: [(&[&str], bool, &str, Set); 10] = [
     (&["-h", "--help"], false, "Show this help", |a, _| Ok(a.command = Command::Help)),
     (&["-V", "--version"], false, "Show the version", |a, _| Ok(a.command = Command::Version)),
     (&["--data-dir"], true, "Data folder (default: beeper-rs[-<profile>] in the config folder)", |a, v| Ok(a.data_dir = Some(v.into()))),
     (&["--demo"], false, "Start with demo chats instead of a signed-out account", |a, _| Ok(a.demo = true)),
+    (&["--allow-remote-api"], false, "Enable Remote Access metadata behind a TLS proxy or tunnel", |a, _| Ok(a.allow_remote = true)),
     (&["--headless"], false, "Same as serve", |a, _| Ok(a.command = Command::Serve)),
     (&["--host", "--pas-host", "--pas-hostname"], true, "Desktop API host (default: 127.0.0.1)", |a, v| Ok(a.host = Some(v.into()))),
     (&["--port", "--pas-port"], true, "Desktop API port (default: the first free port from 23373 to 23423)", |a, v| {
@@ -324,7 +327,7 @@ fn main() {
     }
     let env = |key: &str, flag: &str| std::env::var(key).ok().map(|v| format!("{flag}={v}"));
     let argv = [env("BEEPER_PAS_HOST", "--host"), env("BEEPER_PAS_PORT", "--port")].into_iter().flatten();
-    let Args { command, host: launch_host, port, profile, data_dir, domain, demo, link, ozone, .. } =
+    let Args { command, host: launch_host, port, profile, data_dir, domain, demo, allow_remote, link, ozone, .. } =
         parse(argv.chain(std::env::args().skip(1))).unwrap_or_else(|(error, code)| {
             match code {
                 127 => drop(cli::not_a_command(&error, None)),
@@ -344,6 +347,9 @@ fn main() {
     let command = if command == Command::Gui && server_dir.is_some() { Command::Serve } else { command };
     let profile = profile.or_else(|| var("BEEPER_PROFILE"));
     let data_dir = data_dir.or_else(|| server_dir.or_else(|| var("BEEPER_USER_DATA_DIR")).map(PathBuf::from));
+    if std::env::var_os("BEEPER_ACCESS_TOKEN").is_some_and(|value| !value.is_empty()) {
+        eprintln!("Warning: BEEPER_ACCESS_TOKEN is visible to other processes; prefer a short-lived scoped token.");
+    }
     // The launcher's activation token, before `display::setup` hands it to the first window: a later launch passes it
     // on to the running app, which raises its window with it on Wayland.
     #[cfg(target_os = "linux")]
@@ -359,6 +365,10 @@ fn main() {
     let ports = port.map_or(DEFAULT_PAS_PORT..=DEFAULT_PAS_PORT + 50, |p| p..=p);
     let data_dir = data_dir.unwrap_or_else(|| {
         let dir = current_desktop_data_dir(profile.as_deref());
+        if demo {
+            let name = dir.file_name().and_then(|name| name.to_str()).expect("the config folder has a name");
+            return dir.with_file_name(format!("{name}-demo"));
+        }
         migrate_legacy_data_dir(&dir, profile.as_deref());
         dir
     });
@@ -403,6 +413,7 @@ fn main() {
     let store: SharedStore = StoreLock::shared(BeeperStore::open(cfg));
     // The demo, from `--demo` or from its data folder, never reaches the network with its made-up account.
     if store.read().config.demo {
+        eprintln!("Demo access token: {}", store.read().beeper_state.access_token);
         beeper_core::net::go_offline();
     }
     if let Command::Gui = command {
@@ -414,11 +425,11 @@ fn main() {
     }
     let host = {
         let mut st = store.write();
-        st.config.remote = !st.config.launch_host && st.settings.remote_access;
-        match st.config.remote {
-            true => (st.config.host = CentralConfig::external_host(), "0.0.0.0".to_string()).1,
-            false => host,
+        st.config.remote = allow_remote && !st.config.launch_host && st.settings.remote_access;
+        if st.config.remote {
+            eprintln!("Warning: Remote Access is enabled for proxy metadata only; the API still binds loopback. Terminate TLS with a reverse proxy or tunnel.");
         }
+        host
     };
     let bind = move |store: &SharedStore| {
         let listener = bind_free(rt, &host, ports.clone()).map_err(|e| format!("bind the Desktop API to {host}: {e}"))?;
@@ -503,8 +514,11 @@ mod tests {
         assert_eq!(run(&spaced), Ok(want));
         let server = ["--headless", "--host=127.0.0.1", "--port=23471", "--data-dir=/tmp/d", "--server-env=staging"];
         assert_eq!(run(&server).map(|a| (a.port, a.domain)), Ok((Some(23471), Some("beeper-staging.com"))));
-        let desktop = run(&["--pas-hostname=localhost", "--pas-port=23472", "--demo"]).unwrap();
-        assert_eq!((desktop.host.as_deref(), desktop.port, desktop.demo), (Some("localhost"), Some(23472), true));
+        let desktop = run(&["--pas-hostname=localhost", "--pas-port=23472", "--demo", "--allow-remote-api"]).unwrap();
+        assert_eq!(
+            (desktop.host.as_deref(), desktop.port, desktop.demo, desktop.allow_remote),
+            (Some("localhost"), Some(23472), true, true)
+        );
         assert_eq!(run(&["help"]).map(|a| a.command), Ok(Command::Help));
         assert_eq!(run(&["beeper://chat/x"]).map(|a| a.link), Ok(Some("beeper://chat/x".into())));
         assert_eq!(run(&["--port=1", "--port", "2"]).map(|a| a.port), Ok(Some(2)), "the last value wins");

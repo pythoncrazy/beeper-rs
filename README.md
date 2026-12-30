@@ -93,13 +93,15 @@ Start the headless server in one terminal:
 cargo run -- serve --demo --host 127.0.0.1 --port 23374
 ```
 
+The server prints a random demo access token on stderr. Use that token for the authenticated requests. Demo data is kept in the separate `beeper-rs-demo` data folder.
+
 In a second terminal, query the server with the CLI or `curl`:
 
 ```bash
 cargo run -- info --host 127.0.0.1 --port 23374
 curl -s http://127.0.0.1:23374/v1/info | jq
-curl -s -H "Authorization: Bearer bp_tok_beeper_rs_default_secret" http://127.0.0.1:23374/v1/accounts | jq
-curl -s -H "Authorization: Bearer bp_tok_beeper_rs_default_secret" http://127.0.0.1:23374/v1/chats | jq
+curl -s -H "Authorization: Bearer $BEEPER_ACCESS_TOKEN" http://127.0.0.1:23374/v1/accounts | jq
+curl -s -H "Authorization: Bearer $BEEPER_ACCESS_TOKEN" http://127.0.0.1:23374/v1/chats | jq
 ```
 
 ### 4. Use the Command-Line Client
@@ -107,7 +109,7 @@ curl -s -H "Authorization: Bearer bp_tok_beeper_rs_default_secret" http://127.0.
 The binary has the client commands of the Beeper CLI (`beeper`). The commands, flags, text output, `--json` envelope, and exit codes are the same. Use them with Beeper Desktop or with a `beeper-rs` server:
 
 ```bash
-export BEEPER_ACCESS_TOKEN=bp_tok_beeper_rs_default_secret
+export BEEPER_ACCESS_TOKEN=<the demo access token printed by the server>
 cargo run -- status --base-url http://127.0.0.1:23374
 cargo run -- chats list --limit 5 --base-url http://127.0.0.1:23374
 cargo run -- chats --help
