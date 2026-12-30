@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Python checks
+        run: |
+          python3 -m py_compile scripts/desktop_upstream.py scripts/test_desktop_upstream.py
+          python3 -m unittest discover -s scripts -p 'test_*.py'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

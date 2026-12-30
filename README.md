@@ -125,6 +125,22 @@ The CLI keeps `config.json` and `targets/` in the `cli` folder of the beeper-rs 
 4. Do not include automated tool attribution trailers in commit messages.
 5. Open a pull request against `main` and verify that all checks pass.
 
+## Keeping Up With Beeper Desktop
+
+The Desktop API is the compatibility boundary between `beeper-rs` and the official Beeper Desktop app.
+
+1. Check the latest stable version: `python3 scripts/desktop_upstream.py check`.
+2. Start the new Beeper Desktop build with isolated test data and enable Settings > Enable Desktop API.
+3. Capture and compare its API: `scripts/sync-desktop-spec.sh`.
+4. Update `crates/beeper-api/assets/openapi.json`, `crates/beeper-api/src/server/routes.rs`, and the affected tests.
+5. Set the new version in `Cargo.toml` and `crates/beeper-core/src/config.rs`, then run `cargo test --locked --workspace`.
+
+`scripts/sync-desktop-spec.sh` reads `GET /v1/info` and `GET /v1/spec` from the running server and writes `upstream-spec/openapi.json`, `info.json`, and `metadata.json`. It reports added, removed, and changed operations and schemas. It exits with status 1 when the spec differs from the bundled file.
+
+Use `--base-url` for another port. Use `--reference-url http://127.0.0.1:23374` to compare with a running `beeper-rs serve --demo --port 23374` server instead of the bundled file. The `diff` subcommand compares a saved OpenAPI file without a running server.
+
+The `Upstream drift` workflow runs every Monday. It checks the official update feed and opens or updates an issue with the `upstream-drift` label when a newer Beeper Desktop version is available.
+
 ## License
 
 This project is licensed under the MIT License.

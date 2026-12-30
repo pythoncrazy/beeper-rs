@@ -495,6 +495,11 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     #[test]
+    fn app_version_matches_the_package_version() {
+        assert_eq!(crate::config::APP_VERSION, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
     fn parse_when_reads_desktops_suggestions() {
         let now = Utc.with_ymd_and_hms(2026, 10, 20, 15, 30, 0).unwrap();
         let when = |s: &str| parse_when(s, &now).map(|t| t.format("%a %F %R").to_string());
