@@ -276,6 +276,17 @@ fn pref_text(s: &BeeperSettings, text: &'static str, args: &[&str]) -> String {
     trs(text, &args.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
+/// The security-at-rest line of the About tab, from the store's config: whether secrets are encrypted, and whether
+/// a passphrase is available to seal them — from the environment variable or the OS keyring.
+fn security_summary(st: &BeeperStore) -> &'static str {
+    let status = beeper_core::secret_store::AtRestStatus::of(&st.config);
+    match (status.encrypted, status.passphrase_available) {
+        (true, true) => tr("Secrets at rest: encrypted"),
+        (true, false) => tr("Secrets at rest: encryption is on, but no passphrase is available"),
+        (false, _) => tr("Secrets at rest: not encrypted"),
+    }
+}
+
 /// Desktop's `EmojiPickerButton` of a quick reaction in Settings, which opens the emoji picker for `slot`.
 fn emoji_button<'a>(p: &Palette, glyph: El<'a>, slot: u8) -> El<'a> {
     button(glyph)
@@ -545,7 +556,7 @@ impl BeeperGuiApp {
 
     /// Desktop's `label-wrapper` row, which Tab reaches: `.label-wrapper:focus-visible` takes
     /// `rgba(var(--color-fg-rgb) / 0.1)`. Desktop's account rows are `dnd-kit` sortables, whose keys pick the row up
-    /// to reorder the accounts, which beeper-rs does not do.
+    /// to reorder the accounts, which Rusty-Beeper does not do.
     fn focus_row<'a>(&self, row: El<'a>, key: String, keys: Keys) -> El<'a> {
         let look = Look::Fill(self.pal.fg.scale_alpha(0.1), 0.0);
         self.target(self.settings_window, key, row, keys, look)
@@ -659,7 +670,7 @@ impl BeeperGuiApp {
         match (st.matrix.clone(), st.config.demo) {
             (Some(client), _) => Task::perform(beeper_core::matrix::devices(client), |a0| UiMessage::Settings(Msg::DevicesLoaded(a0))),
             (None, true) => {
-                let name = format!("beeper-rs {:?}", self.os);
+                let name = format!("Rusty-Beeper {:?}", self.os);
                 let verified = st.beeper_state.verified;
                 let id = st.beeper_state.device_id.clone();
                 let me = DeviceInfo { id, name, model: None, kind: None, last_seen_ms: None, verified, current: true };
@@ -1244,7 +1255,12 @@ impl BeeperGuiApp {
             SettingsTab::Help => unreachable!("the Help tab opens the help center"),
             SettingsTab::Profile => self.profile_page(st),
             SettingsTab::About => {
-                let title = column![bold("Beeper", 19.5).color(p.text), txt(format!("v{APP_VERSION}"), 13.0).color(p.weak)].spacing(4);
+                let title = column![
+                    bold("Rusty-Beeper", 19.5).color(p.text),
+                    txt(format!("v{APP_VERSION}"), 13.0).color(p.weak),
+                    txt(security_summary(st), 12.0).color(p.weak),
+                ]
+                .spacing(4);
                 let head = row![svg(LOGO.clone()).width(68).height(68), title].spacing(6).align_y(Center);
                 let links = [
                     (tr("View changelog"), UiMessage::OpenUrl(CHANGELOG_URL.into())),
@@ -1655,7 +1671,7 @@ impl BeeperGuiApp {
                 let tag = container(txt(trx("Global", "hotkey scope tag"), 12.0).color(p.text))
                     .padding([1, 4])
                     .style(fill_box(p.strong.scale_alpha(0.1), 4.0));
-                let tip = trf("Global hotkeys will work when any app is active, as long as %s is running", &[&"Beeper"]);
+                let tip = trf("Global hotkeys will work when any app is active, as long as %s is running", &[&"Rusty-Beeper"]);
                 container(self.tip(tag.into(), tip, vec![], tooltip::Position::Top)).padding(Padding::ZERO.left(6.0))
             });
             let title = row![ell(tr(name), 226.0, 13.0, Weight::Normal).color(p.text)].push(global).align_y(Center);

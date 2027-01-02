@@ -35,13 +35,13 @@ async fn text(port: u16, request: &str) -> String {
 }
 
 fn post(path: &str, headers: &str, body: &str) -> String {
-    format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n{headers}\r\n{body}")
+    format!("POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n{headers}\r\n{body}")
 }
 
 #[tokio::test]
 async fn chunked_bodies_are_decoded_and_conflicts_are_refused() {
     let (port, _) = server("chunked").await;
-    let info = "GET /v1/info HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+    let info = "GET /v1/info HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n";
     let chunks = "4;ext=1\r\n{\"to\r\n9\r\nken\":\"x\"}\r\n0\r\ntrailer: 1\r\n\r\n";
     let out = text(port, &(post("/oauth/introspect", "transfer-encoding: chunked\r\n", chunks) + info)).await;
     let (first, second) = out.split_once("\r\n\r\n{\"active\":false}").expect("the decoded token is introspected");
@@ -78,10 +78,10 @@ async fn the_info_and_the_spec_answer_while_the_chats_load() {
     locked.1.recv().unwrap();
     tokio::spawn(server);
     for path in ["/v1/info", "/v1/spec"] {
-        let out = text(port, &format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")).await;
+        let out = text(port, &format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")).await;
         assert!(out.starts_with("HTTP/1.1 200 "), "{path}: {out}");
     }
-    let chats = format!("GET /v1/chats HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
+    let chats = format!("GET /v1/chats HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
     let chats = tokio::spawn(async move { text(port, &chats).await });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!chats.is_finished(), "the chats wait for the load");
@@ -100,13 +100,13 @@ async fn the_connections_end_with_the_server() {
     let store = StoreLock::shared(BeeperStore::from_config(cfg));
     let token = store.read().beeper_state.access_token.clone();
     let server = tokio::spawn(serve_http(listener, store));
-    let info = b"GET /v1/info HTTP/1.1\r\nhost: x\r\n\r\n";
+    let info = b"GET /v1/info HTTP/1.1\r\nhost: localhost\r\n\r\n";
     let mut http = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     http.write_all(info).await.unwrap();
     let mut head = [0; 15];
     http.read_exact(&mut head).await.unwrap();
     assert_eq!(&head, b"HTTP/1.1 200 OK");
-    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
     let mut ws = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     ws.write_all(upgrade.as_bytes()).await.unwrap();
     let mut head = [0; 12];
@@ -153,10 +153,10 @@ async fn websocket_upgrades_wait_for_the_load_off_the_workers() {
         let mut head = [0; 12];
         s.read_exact(&mut head).map(|_| String::from_utf8_lossy(&head).into_owned())
     };
-    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
     let upgrades: Vec<_> = (0..4).map(|_| send(&upgrade)).collect();
     std::thread::sleep(Duration::from_millis(200));
-    let info = head(send("GET /v1/info HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"));
+    let info = head(send("GET /v1/info HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"));
     load.0.send(()).unwrap();
     loader.join().unwrap();
     assert_eq!(info.expect("the info answers while the upgrades wait"), "HTTP/1.1 200");
@@ -177,14 +177,14 @@ async fn bodies_over_the_limit_of_the_route_get_413() {
         ("/v1/assets/upload", "application/json", 100 * 1024 * 1024 + 1),
         ("/v1/assets/upload", "multipart/form-data; boundary=b", 500 * 1024 * 1024 + 1),
     ] {
-        let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\n{auth}content-type: {ct}\r\ncontent-length: {len}\r\n\r\n");
+        let head = format!("POST {path} HTTP/1.1\r\nhost: localhost\r\n{auth}content-type: {ct}\r\ncontent-length: {len}\r\n\r\n");
         let out = text(port, &head).await;
         let closes = out.contains("\r\nConnection: close\r\n");
         assert!(out.starts_with("HTTP/1.1 413 ") && closes && out.ends_with(too_large), "{path}: {out}");
     }
     // Desktop checks the route and the token before it reads the body.
     for (path, refusal) in [("/v1/chats", "401 Unauthorized"), ("/v1/nope", "404 Not Found")] {
-        let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 20000000\r\n\r\n");
+        let head = format!("POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: 20000000\r\n\r\n");
         let out = text(port, &head).await;
         assert!(out.starts_with(&format!("HTTP/1.1 {refusal}\r\n")), "{path}: {out}");
     }
@@ -200,7 +200,7 @@ async fn websocket_frames_over_64_kb_close_with_1009() {
     let (port, token) = server("ws").await;
     let ready = br#"{"type":"ready","version":1,"chatIDs":[]}"#;
     for (len, close) in [(64 * 1024, false), (64 * 1024 + 1, true)] {
-        let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+        let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
         let mut frame = vec![0x81, 0x80 | 127];
         frame.extend((len as u64).to_be_bytes());
         frame.extend([0; 4]);
@@ -222,7 +222,7 @@ async fn websocket_frames_over_64_kb_close_with_1009() {
 async fn websocket_drops_events_that_repeat_within_250_ms() {
     use beeper_api::http::{read_ws_frame, write_ws_frame};
     let (port, token) = server("ws-repeat").await;
-    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
     let mut ws = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     ws.write_all(upgrade.as_bytes()).await.unwrap();
     let mut head = Vec::new();
@@ -234,7 +234,7 @@ async fn websocket_drops_events_that_repeat_within_250_ms() {
     write_ws_frame(&mut ws, 0x1, br#"{"type":"subscriptions.set","chatIDs":["*"]}"#, true).await.unwrap();
     let mute = |on: bool| {
         let body = format!("{{\"isMuted\":{on}}}");
-        let request = format!("PATCH /v1/chats/!wa_family:beeper.com HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let request = format!("PATCH /v1/chats/!wa_family:beeper.com HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         async move { text(port, &request).await }
     };
     let (_, _, ack) = timeout(Duration::from_secs(5), read_ws_frame(&mut ws, 1 << 20)).await.unwrap().unwrap();
@@ -264,7 +264,7 @@ async fn repeated_and_bracket_query_keys_are_arrays() {
     assert_eq!(Value::Object(query), json!({ "a": ["1", "2"], "b": ["3", "4"], "c": ["5"], "d": "x", "e": "%zz 1" }));
     let (port, token) = server("query").await;
     let get = |target: String| {
-        let request = format!("GET {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
+        let request = format!("GET {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
         async move {
             let out = text(port, &request).await;
             let body: Value = serde_json::from_str(out.split_once("\r\n\r\n").unwrap().1).expect("a JSON body");
@@ -306,7 +306,7 @@ async fn list_chats_pages_and_validates_like_desktop() {
     use serde_json::{json, Value};
     let (port, token) = server("list-chats").await;
     let get = |target: String| {
-        let request = format!("GET {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
+        let request = format!("GET {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
         async move {
             let out = text(port, &request).await;
             let (head, body) = out.split_once("\r\n\r\n").unwrap();
@@ -412,21 +412,33 @@ async fn cors_and_default_headers_match_desktop() {
     assert_eq!(http_date(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
     assert_eq!(weak_etag(b"{\"message\":\"Not found\",\"code\":\"not_found\"}"), "W/\"2a-ffPysxnJrBrRRKnu/lKR4M9M4Rc\"");
     let (port, _) = server("cors").await;
-    let request =
-        |method: &str, path: &str, headers: &str| format!("{method} {path} HTTP/1.1\r\nhost: x\r\n{headers}connection: close\r\n\r\n");
+    let request = |method: &str, path: &str, headers: &str| {
+        format!("{method} {path} HTTP/1.1\r\nhost: localhost\r\n{headers}connection: close\r\n\r\n")
+    };
+
+    let out = text(port, &request("OPTIONS", "/v1/accounts", "origin: http://localhost:3000\r\n")).await;
+    let (head, _body) = without_date(&out);
+    assert!(head.starts_with("HTTP/1.1 204 No Content\r\n"), "{head}");
+    assert!(head.contains("Access-Control-Allow-Origin: http://localhost:3000\r\n"), "{head}");
+    assert!(head.contains("Access-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS\r\n"), "{head}");
 
     let out = text(port, &request("OPTIONS", "/v1/accounts", "origin: http://example.com\r\n")).await;
-    let preflight = "HTTP/1.1 204 No Content\r\nX-Powered-By: Express\r\nAccess-Control-Allow-Origin: http://example.com\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS\r\nAccess-Control-Allow-Headers: Authorization,Content-Type,MCP-Protocol-Version,X-Beeper-Access-Token,X-Stainless-MCP\r\nAccess-Control-Max-Age: 600\r\nAccess-Control-Expose-Headers: WWW-Authenticate,X-Beeper-Desktop-Version\r\nContent-Length: 0\r\nConnection: close";
-    assert_eq!(without_date(&out), (preflight.into(), ""));
+    let (head, _body) = without_date(&out);
+    assert!(!head.contains("Access-Control") && head.contains("X-Powered-By: Express\r\n"), "{head}");
 
     let out = text(port, &request("GET", "/v1/info", "origin: https://example.com\r\n")).await;
     let (head, body) = without_date(&out);
     let version = beeper_core::config::APP_VERSION;
-    let cors = format!("HTTP/1.1 200 OK\r\nX-Powered-By: Express\r\nAccess-Control-Allow-Origin: https://example.com\r\nVary: Origin\r\nAccess-Control-Expose-Headers: WWW-Authenticate,X-Beeper-Desktop-Version\r\nX-Beeper-Desktop-Version: {version}\r\n");
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(!head.contains("Access-Control-Allow-Origin"), "{head}");
+    assert!(head.contains(&format!("X-Beeper-Desktop-Version: {version}\r\n")), "{head}");
+    assert!(head.contains("X-Content-Type-Options: nosniff\r\n"), "{head}");
+    assert!(head.contains("Referrer-Policy: no-referrer\r\n"), "{head}");
+    assert!(head.contains("Cache-Control: no-store\r\n"), "{head}");
     let etag = format!("ETag: {}", weak_etag(body.as_bytes()));
-    assert!(head.starts_with(&cors) && head.contains(&etag), "{head}");
+    assert!(head.contains(&etag), "{head}");
 
-    for (path, origin) in [("/v1/info", "chrome-extension://abc"), ("/focus", "http://example.com")] {
+    for (path, origin) in [("/v1/info", "chrome-extension://abc"), ("/focus", "http://example.com"), ("/v1/info", "http://example.com")] {
         let out = text(port, &request("OPTIONS", path, &format!("origin: {origin}\r\n"))).await;
         assert!(!out.contains("Access-Control") && out.contains("X-Beeper-Desktop-Version"), "{path} {origin}: {out}");
     }
@@ -437,9 +449,30 @@ async fn cors_and_default_headers_match_desktop() {
 }
 
 #[tokio::test]
+async fn duplicate_security_headers_and_forged_hosts_are_refused() {
+    let (port, _) = server("request-boundary").await;
+    let get = "GET /v1/info HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n";
+    let out = text(port, get).await;
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
+
+    for headers in [
+        "host: localhost\r\nhost: evil.example.com\r\n",
+        "host: localhost\r\norigin: http://localhost:3000\r\norigin: http://evil.example.com\r\n",
+        "host: localhost\r\nauthorization: Bearer a\r\nauthorization: Bearer b\r\n",
+        "host: localhost\r\ncontent-type: application/json\r\ncontent-type: text/plain\r\n",
+    ] {
+        let request = format!("GET /v1/info HTTP/1.1\r\n{headers}connection: close\r\n\r\n");
+        assert_eq!(text(port, &request).await, BAD_REQUEST, "{headers}");
+    }
+
+    let out = text(port, "GET /v1/info HTTP/1.1\r\nhost: evil.example.com\r\nconnection: close\r\n\r\n").await;
+    assert!(out.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{out}");
+}
+
+#[tokio::test]
 async fn the_transport_behaves_like_node() {
     let (port, _) = server("node").await;
-    let get = "GET /v1/info?x=%zz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+    let get = "GET /v1/info?x=%zz HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n";
     let out = text(port, get).await;
     let (head, body) = without_date(&out);
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n") && head.ends_with("\r\nConnection: close"), "{head}");
@@ -456,21 +489,21 @@ async fn the_transport_behaves_like_node() {
     assert!(second.contains("\r\nConnection: close\r\n"), "HTTP/1.0 closes by default: {second}");
 
     for target in ["/nope", "//v1/info", "/V1/INFO", "http://x/v1/info"] {
-        let out = text(port, &format!("GET {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")).await;
+        let out = text(port, &format!("GET {target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")).await;
         assert_eq!(without_date(&out), ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close".into(), ""));
     }
 
     for request in [
         "GARBAGE\r\n\r\n".to_string(),
         "GET /v1/info HTTP/1.1\r\n\r\n".into(),
-        "GET /v1/info HTTP/1.1\r\nhost: x\r\nfoo\r\n\r\n".into(),
+        "GET /v1/info HTTP/1.1\r\nhost: localhost\r\nfoo\r\n\r\n".into(),
         "GET /v1/info HTTP/1.1\r\nhost x : y\r\n\r\n".into(),
-        "GET /v1/info HTTP/1.1\nhost: x\n\n".into(),
-        "GET /v1/info HTTPS/1.1\r\nhost: x\r\n\r\n".into(),
+        "GET /v1/info HTTP/1.1\nhost: localhost\n\n".into(),
+        "GET /v1/info HTTPS/1.1\r\nhost: localhost\r\n\r\n".into(),
     ] {
         assert_eq!(text(port, &request).await, BAD_REQUEST, "{request:?}");
     }
-    let big = format!("GET /v1/info HTTP/1.1\r\nhost: x\r\nx-big: {}\r\n\r\n", "a".repeat(16 * 1024));
+    let big = format!("GET /v1/info HTTP/1.1\r\nhost: localhost\r\nx-big: {}\r\n\r\n", "a".repeat(16 * 1024));
     assert_eq!(text(port, &big).await, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n");
 
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -490,7 +523,7 @@ async fn the_transport_behaves_like_node() {
 async fn routes_match_like_express() {
     let (port, token) = server("routes").await;
     let get = |method: &str, target: &str, headers: &str| {
-        let request = format!("{method} {target} HTTP/1.1\r\nhost: x\r\n{headers}connection: close\r\n\r\n");
+        let request = format!("{method} {target} HTTP/1.1\r\nhost: localhost\r\n{headers}connection: close\r\n\r\n");
         async move { without_date(&text(port, &request).await).0 }
     };
     let auth = format!("authorization: Bearer {token}\r\n");
@@ -503,15 +536,15 @@ async fn routes_match_like_express() {
         ("PUT", "/v1/accounts"),
         ("GET", "/v1/ws"),
     ] {
-        let out = text(port, &format!("{method} {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")).await;
+        let out = text(port, &format!("{method} {target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")).await;
         assert!(out.starts_with("HTTP/1.1 404 ") && out.ends_with(not_found), "{method} {target}: {out}");
     }
     for target in ["/v1/info/", "/v1/INFO", "/v1/accounts/"] {
         assert!(get("GET", target, &auth).await.starts_with("HTTP/1.1 200 "), "{target}");
     }
-    let out = text(port, &format!("GET /v1/chats/%zz HTTP/1.1\r\nhost: x\r\n{auth}connection: close\r\n\r\n")).await;
+    let out = text(port, &format!("GET /v1/chats/%zz HTTP/1.1\r\nhost: localhost\r\n{auth}connection: close\r\n\r\n")).await;
     assert!(out.ends_with("{\"message\":\"Failed to decode param '%zz'\",\"code\":\"UNKNOWN_ERROR\"}"), "{out}");
-    let out = text(port, &format!("GET /v1/chats/a%2Fb HTTP/1.1\r\nhost: x\r\n{auth}connection: close\r\n\r\n")).await;
+    let out = text(port, &format!("GET /v1/chats/a%2Fb HTTP/1.1\r\nhost: localhost\r\n{auth}connection: close\r\n\r\n")).await;
     assert!(out.ends_with("{\"message\":\"Chat not found\",\"code\":\"NOT_FOUND\"}"), "a parameter can hold a slash: {out}");
 
     let redirect = "HTTP/1.1 302 Found\r\nX-Powered-By: Express\r\nX-Beeper-Desktop-Version: ";
@@ -521,7 +554,7 @@ async fn routes_match_like_express() {
         ("accept: text/html,text/plain;q=0.9\r\n", Some("text/html"), "<p>Found. Redirecting to /v1/info</p>"),
         ("accept: application/json\r\n", None, ""),
     ] {
-        let out = text(port, &format!("GET / HTTP/1.1\r\nhost: x\r\n{accept}connection: close\r\n\r\n")).await;
+        let out = text(port, &format!("GET / HTTP/1.1\r\nhost: localhost\r\n{accept}connection: close\r\n\r\n")).await;
         let (head, got) = without_date(&out);
         let kind = kind.map_or(String::new(), |k| format!("\r\ncontent-type: {k}; charset=utf-8"));
         let tail = format!("\r\nlocation: /v1/info\r\nvary: Accept{kind}\r\nContent-Length: {}\r\nConnection: close", body.len());
@@ -539,20 +572,21 @@ async fn routes_match_like_express() {
     for (host, base) in [
         (format!("127.0.0.1:{port}"), format!("http://127.0.0.1:{port}")),
         (format!("localhost:{port}"), format!("http://localhost:{port}")),
-        ("example.com".into(), format!("http://127.0.0.1:{port}")),
     ] {
         let doc = spec(host).await;
         assert_eq!(doc["servers"][0]["url"], base.as_str());
         let flow = &doc["components"]["securitySchemes"]["oauth2"]["flows"]["authorizationCode"];
         assert_eq!(flow["tokenUrl"], format!("{base}/oauth/token"));
     }
+    let refused = text(port, "GET /v1/spec HTTP/1.1\r\nhost: example.com\r\nconnection: close\r\n\r\n").await;
+    assert!(refused.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{refused}");
     // The document lists the routes of the server and no other routes.
-    let doc = spec("x".into()).await;
+    let doc = spec("localhost".into()).await;
     for (path, methods) in doc["paths"].as_object().unwrap() {
         for (method, op) in methods.as_object().unwrap() {
             let target = path.replace('{', "x").replace('}', "");
             let method = method.to_uppercase();
-            let out = text(port, &format!("{method} {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")).await;
+            let out = text(port, &format!("{method} {target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")).await;
             assert!(!out.ends_with(not_found), "{method} {path}: {}", op["operationId"]);
         }
     }
@@ -568,7 +602,7 @@ async fn assets_upload_and_serve_like_desktop() {
     let (port, token) = server("assets").await;
     let send = |method: &str, target: &str, headers: &str, body: &str| {
         let request = format!(
-            "{method} {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "{method} {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
         async move { String::from_utf8_lossy(&raw(port, request.as_bytes()).await).into_owned() }
@@ -667,7 +701,7 @@ async fn contacts_and_focus_follow_desktop() {
     let (port, token) = server("contacts").await;
     let call = |method: &str, target: String, body: &str| {
         let request = format!(
-            "{method} {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "{method} {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
         async move {
@@ -776,7 +810,7 @@ async fn chats_are_created_and_started_like_desktop() {
 #[tokio::test]
 async fn json_keys_keep_the_order_of_desktop() {
     let (port, _) = server("order").await;
-    let get = "GET /.well-known/oauth-authorization-server HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+    let get = "GET /.well-known/oauth-authorization-server HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n";
     let base = format!("http://127.0.0.1:{port}");
     let expected = format!(
         "{{\"issuer\":\"{base}\",\"authorization_endpoint\":\"{base}/oauth/authorize\",\"token_endpoint\":\"{base}/oauth/token\",\"revocation_endpoint\":\"{base}/oauth/revoke\",\"userinfo_endpoint\":\"{base}/oauth/userinfo\",\"registration_endpoint\":\"{base}/oauth/register\",\"grant_types_supported\":[\"authorization_code\"],\"token_endpoint_auth_methods_supported\":[\"none\"],\"response_types_supported\":[\"code\"],\"scopes_supported\":[\"read\",\"write\"],\"code_challenge_methods_supported\":[\"S256\"],\"service_documentation\":\"{base}/v1/spec\"}}"
@@ -797,7 +831,7 @@ async fn message_pages_load_back_from_the_homeserver_like_desktop() {
     loop {
         let after = cursor.as_ref().map_or(String::new(), |c| format!("?cursor={c}"));
         let get = format!(
-            "GET /v1/chats/!room:x/messages{after} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer token\r\nconnection: close\r\n\r\n"
+            "GET /v1/chats/!room:x/messages{after} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer token\r\nconnection: close\r\n\r\n"
         );
         let out = text(port, &get).await;
         let page: serde_json::Value = serde_json::from_str(out.split_once("\r\n\r\n").unwrap().1).unwrap();
@@ -849,7 +883,7 @@ async fn messages_carry_send_status_mentions_and_emoji_like_desktop() {
     };
     tokio::spawn(serve_http(listener, store));
     let path = format!("/v1/chats/{}/messages/{}", beeper_api::codec::url_encode(&chat), beeper_api::codec::url_encode(&mid));
-    let get = format!("GET {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
+    let get = format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n");
     let out = text(port, &get).await;
     let body = out.split_once("\r\n\r\n").unwrap().1;
     let m: serde_json::Value = serde_json::from_str(body).unwrap();
@@ -877,7 +911,7 @@ async fn websocket_sends_the_app_state_like_desktop() {
     let store = StoreLock::shared(BeeperStore::from_config(cfg));
     let token = store.read().beeper_state.access_token.clone();
     tokio::spawn(serve_http(listener, store.clone()));
-    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
     let mut ws = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     ws.write_all(upgrade.as_bytes()).await.unwrap();
     let mut head = Vec::new();
@@ -917,7 +951,7 @@ async fn websocket_sends_the_app_state_like_desktop() {
 async fn websocket_control_frames_and_fragments_follow_ws() {
     use beeper_api::http::{read_ws_frame, write_ws_frame};
     let (port, token) = server("ws-frames").await;
-    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
+    let upgrade = format!("GET /v1/ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\nauthorization: Bearer {token}\r\n\r\n");
     let mut ws = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     ws.write_all(upgrade.as_bytes()).await.unwrap();
     let mut head = Vec::new();
@@ -952,7 +986,7 @@ async fn websocket_control_frames_and_fragments_follow_ws() {
 /// Sends a request with the token and a JSON body, and returns the status and the JSON of the response.
 async fn call(port: u16, token: &str, method: &str, target: &str, body: &str) -> (u16, serde_json::Value) {
     let request = format!(
-        "{method} {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "{method} {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     let out = text(port, &request).await;
@@ -1286,7 +1320,7 @@ async fn search_messages_filters_orders_and_pages_like_desktop() {
 async fn mcp_errors_come_from_the_layer_of_desktop() {
     let (port, token) = server("mcp-errors").await;
     let request = |method: &str, target: &str, headers: &str| {
-        format!("{method} {target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n{headers}content-length: 2\r\nconnection: close\r\n\r\n{{}}")
+        format!("{method} {target} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{headers}content-length: 2\r\nconnection: close\r\n\r\n{{}}")
     };
     let json = "content-type: application/json; charset=utf-8\r\n";
     let filters = text(port, &request("POST", "/v0/mcp?operation=x", "")).await;
@@ -1305,7 +1339,7 @@ async fn mcp_errors_come_from_the_layer_of_desktop() {
         format!("content-type: application/json\r\naccept: application/json, text/event-stream\r\ncontent-length: {}\r\n", call.len());
     let out = text(
         port,
-        &format!("POST /v0/mcp HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n{headers}connection: close\r\n\r\n{call}"),
+        &format!("POST /v0/mcp HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{headers}connection: close\r\n\r\n{call}"),
     )
     .await;
     let message = r"Path parameters result in path with invalid segments:\nValue of type Undefined is not a valid path parameter\n/v1/chats/undefined\n          ^^^^^^^^^";
@@ -1365,7 +1399,7 @@ async fn bodies_and_unknown_chats_get_the_errors_of_desktop() {
     for (path, body, expected) in cases {
         assert_eq!(call(out_port, "", "POST", path, body).await, (400, expected), "{path} {body}");
     }
-    let out = text(out_port, "POST /v1/app/setup/email HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").await;
+    let out = text(out_port, "POST /v1/app/setup/email HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n").await;
     let expected = refused("Required", json!([no_body])).to_string();
     assert!(out.starts_with("HTTP/1.1 400 ") && out.ends_with(&expected), "a request without a body: {out}");
 
@@ -1493,7 +1527,7 @@ async fn tool_inputs_are_checked_like_desktop() {
     }
     let reminder = r#"{"reminder":{"remindAtMs":1900000000000}}"#;
     let request = format!(
-        "POST {chat}/reminders HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reminder}",
+        "POST {chat}/reminders HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reminder}",
         reminder.len()
     );
     assert!(text(port, &request).await.starts_with("HTTP/1.1 204 "), "the older remindAtMs");
@@ -1531,7 +1565,7 @@ async fn the_demo_makes_no_requests() {
     let call = |method: &str, path: &str, body: Value| {
         let body = if body.is_null() { String::new() } else { body.to_string() };
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
         async move {

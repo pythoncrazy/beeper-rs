@@ -246,7 +246,7 @@ impl BeeperGuiApp {
         let footer = noted.then(|| {
             let note = match (schedule, self.cmd_no_reply) {
                 _ if snooze => tr("Snoozed chats leave your inbox and stay quiet until the time you pick").into(),
-                (true, _) => trf("Send Later messages can only send if %s app is running (and your computer is awake)", &[&"Beeper"]),
+                (true, _) => trf("Send Later messages can only send if %s app is running (and your computer is awake)", &[&"Rusty-Beeper"]),
                 (_, true) => tr("Remind Me marks this chat as new at the scheduled time, if there is no reply.").into(),
                 (_, false) => tr("Remind Me marks this chat as new at the scheduled time").into(),
             };

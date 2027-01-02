@@ -18,6 +18,23 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed={}", lock.display());
+    // The release tag this build comes from, which the updater compares against: the release workflow sets
+    // BEEPER_RS_RELEASE_TAG from GITHUB_REF_NAME, and a local build falls back to the newest tag of the checkout.
+    println!("cargo:rerun-if-env-changed=BEEPER_RS_RELEASE_TAG");
+    let tag = std::env::var("BEEPER_RS_RELEASE_TAG")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["describe", "--tags", "--abbrev=0"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|t| !t.is_empty())
+        })
+        .unwrap_or_default();
+    println!("cargo:rustc-env=BEEPER_RS_TAG={tag}");
     let mut paths = vec![PathBuf::from("Cargo.toml")];
     files(Path::new("src"), &mut paths);
     paths.extend(lock.exists().then(|| lock.to_path_buf()));

@@ -8,7 +8,7 @@ use mac_notification_sys::{NotificationResponse, Sound};
 pub(super) fn show(id: u32, t: Toast) -> Result<(), String> {
     static APP: std::sync::Once = std::sync::Once::new();
     APP.call_once(|| {
-        // The notifications of an app bundle named Beeper-RS show as its own, else as the default app's.
+        // The notifications of an app bundle named Rusty-Beeper show as its own, else as the default app's.
         if let Err(e) = set_application(&get_bundle_identifier_or_default(beeper_core::config::INSTALL_NAME)) {
             eprintln!("set the notification app: {e}");
         }

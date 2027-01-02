@@ -401,7 +401,7 @@ impl BeeperGuiApp {
 
     fn surveyed(&mut self, window: window::Id, ask: Ask, survey: &Survey) -> Task<UiMessage> {
         let held = self.key_targets.get(&window).and_then(|id| survey.position(id));
-        // A Tab in a text field that is no stop goes to controls that beeper-rs does not stop at.
+        // A Tab in a text field that is no stop goes to controls that Rusty-Beeper does not stop at.
         if survey.other {
             return Task::none();
         }

@@ -112,7 +112,7 @@ impl BeeperGuiApp {
         let p = &self.pal;
         let st = self.store.read();
         let cid = self.pane().selected_chat_id.as_deref().expect("a thread window has a chat");
-        let title = st.resolve_chat_idx(cid).map_or("Beeper".into(), |i| st.chats[i].title.clone());
+        let title = st.resolve_chat_idx(cid).map_or("Rusty-Beeper".into(), |i| st.chats[i].title.clone());
         drop(st);
         let title = semi(trf("Thread in %s", &[&title]), 14.0).color(p.text).wrapping(iced::widget::text::Wrapping::None);
         let header = container(title).center_x(Fill).center_y(36).padding([0, 4]).clip(true);

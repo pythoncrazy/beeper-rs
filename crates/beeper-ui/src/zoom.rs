@@ -230,24 +230,6 @@ impl<'a, M: Clone + 'a> From<Zoom<'a, M>> for Element<'a, M> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zoom_keeps_the_point_and_the_bounds() {
-        let size = Size::new(100.0, 100.0);
-        let (s, at) = zoom_at((1.0, Vector::ZERO), 2.0, Point::new(0.0, 0.0), size);
-        assert_eq!((s, at), (2.0, Vector::ZERO), "a zoom at the corner keeps the corner");
-        let (s, at) = zoom_at((1.0, Vector::ZERO), 2.0, Point::new(50.0, 50.0), size);
-        assert_eq!((s, at), (2.0, Vector::new(-50.0, -50.0)), "a zoom at the middle keeps the middle");
-        assert_eq!(zoom_at((2.0, at), 20.0, Point::ORIGIN, size).0, MAX, "the scale stops at 8");
-        assert_eq!(zoom_at((2.0, at), 0.5, Point::ORIGIN, size), (MIN, Vector::ZERO), "scale 1 fills the bounds");
-        assert_eq!(limit(2.0, Vector::new(30.0, -300.0), size), Vector::new(0.0, -100.0), "a pan stops at the edges");
-        assert_eq!(zoom_at((1.0, Vector::ZERO), (CLICK_STEP).exp(), Point::ORIGIN, size).0, 2.014);
-    }
-}
-
 #[derive(Clone)]
 pub enum Msg {
     Step(i8),
@@ -271,5 +253,23 @@ impl BeeperGuiApp {
         }
         let follow = if self.zoom == zoom { Task::none() } else { self.follow_zoom() };
         Task::batch([follow, self.settle()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_keeps_the_point_and_the_bounds() {
+        let size = Size::new(100.0, 100.0);
+        let (s, at) = zoom_at((1.0, Vector::ZERO), 2.0, Point::new(0.0, 0.0), size);
+        assert_eq!((s, at), (2.0, Vector::ZERO), "a zoom at the corner keeps the corner");
+        let (s, at) = zoom_at((1.0, Vector::ZERO), 2.0, Point::new(50.0, 50.0), size);
+        assert_eq!((s, at), (2.0, Vector::new(-50.0, -50.0)), "a zoom at the middle keeps the middle");
+        assert_eq!(zoom_at((2.0, at), 20.0, Point::ORIGIN, size).0, MAX, "the scale stops at 8");
+        assert_eq!(zoom_at((2.0, at), 0.5, Point::ORIGIN, size), (MIN, Vector::ZERO), "scale 1 fills the bounds");
+        assert_eq!(limit(2.0, Vector::new(30.0, -300.0), size), Vector::new(0.0, -100.0), "a pan stops at the edges");
+        assert_eq!(zoom_at((1.0, Vector::ZERO), (CLICK_STEP).exp(), Point::ORIGIN, size).0, 2.014);
     }
 }

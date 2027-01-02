@@ -1,6 +1,6 @@
 //! Desktop's `BrowserAuth` window (`Am` of main-entry): the login page of a bridgev2 `cookies` step in a browser
 //! with a fresh profile, which reads the cookies, local storage items, request headers and script values of the
-//! step's fields. beeper-rs drives an installed Chromium-family browser over the Chrome DevTools Protocol on a pipe.
+//! step's fields. Rusty-Beeper drives an installed Chromium-family browser over the Chrome DevTools Protocol on a pipe.
 use crate::bridge_login::{CookieField, Cookies};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -190,28 +190,39 @@ pub struct Outcome {
     pub fields: Map<String, Value>,
 }
 
-/// The browser that logs in: `BEEPER_BROWSER` (a path or a command), else the first Chromium-family browser on the
-/// `PATH`.
+/// The browser that logs in: `BEEPER_BROWSER` (an absolute path or a command on the `PATH`), else the first
+/// Chromium-family browser on the `PATH`.
 #[cfg(unix)]
 pub fn find_browser() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_browser_in(&std::env::vars().collect())
+}
+
+/// `find_browser` over a snapshot of the environment, so the tests can give it their own.
+#[cfg(unix)]
+fn find_browser_in(env_vars: &HashMap<String, String>) -> Option<PathBuf> {
+    let path = env_vars.get("PATH").cloned().unwrap_or_default();
+    let runs = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     let find = |name: &str| -> Option<PathBuf> {
-        let runs = |p: &Path| {
-            use std::os::unix::fs::PermissionsExt;
-            p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        };
         if name.contains('/') {
-            return Some(PathBuf::from(name)).filter(|p| runs(p));
+            // Only an absolute, normalized path runs: a relative one could point somewhere else once the working
+            // directory changes, and a traversal could point above the intended place.
+            let p = PathBuf::from(name);
+            return Some(p)
+                .filter(|p| p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir))
+                .filter(|p| runs(p));
         }
         std::env::split_paths(&path).map(|d| d.join(name)).find(|p| runs(p))
     };
-    match std::env::var("BEEPER_BROWSER") {
-        Ok(b) if !b.is_empty() => find(&b),
+    match env_vars.get("BEEPER_BROWSER") {
+        Some(b) if !b.is_empty() => find(b),
         _ => BROWSERS.iter().find_map(|b| find(b)),
     }
 }
 
-/// beeper-rs drives a browser over a pipe only on Unix for now.
+/// Rusty-Beeper drives a browser over a pipe only on Unix for now.
 #[cfg(not(unix))]
 pub fn find_browser() -> Option<PathBuf> {
     None
@@ -224,11 +235,32 @@ struct Profile(PathBuf);
 #[cfg(unix)]
 impl Profile {
     fn new() -> std::io::Result<Self> {
+        sweep_stale_profiles(std::env::temp_dir().as_path());
         static N: AtomicU64 = AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("beeper-browser-login-{}-{n}", std::process::id()));
         std::fs::create_dir(&path)?;
+        // The profile holds the session cookies of the login, so only the owner may read it.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
         Ok(Profile(path))
+    }
+}
+
+/// Removes the profiles left by runs that did not finish, such as a crash or a kill, once they are older than a day.
+#[cfg(unix)]
+fn sweep_stale_profiles(dir: &Path) {
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("beeper-browser-login-") {
+            continue;
+        }
+        let stale = e.metadata().is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|t| t < cutoff));
+        if stale {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
     }
 }
 
@@ -570,6 +602,11 @@ async fn wait(win: &Shared, d: Duration) -> bool {
 pub async fn drive(
     input: impl AsyncRead + Unpin + Send + 'static, output: impl AsyncWrite + Unpin + Send + 'static, login: &BrowserLogin,
 ) -> Result<Outcome, String> {
+    // The login page must be a web page: a local or script URL would run code outside the login. The protocol
+    // connection itself is a private pipe, so no other process can attach to it.
+    if reqwest::Url::parse(&login.url).map(|u| u.scheme() != "https").unwrap_or(true) {
+        return Err(format!("The login URL must be an https URL: {}", login.url));
+    }
     let final_url = match login.final_url.as_str() {
         "" => None,
         p => Some(regex::Regex::new(p).map_err(|e| format!("Bad final URL pattern: {e}"))?),
@@ -964,7 +1001,7 @@ mod tests {
         let script = format!(
             r#"#!/bin/sh
 printf '%s\n' "$@" > '{d}/args'
-for a; do case $a in --user-data-dir=*) [ -d "${{a#*=}}" ] && touch '{d}/profile';; esac; done
+for a; do case $a in --user-data-dir=*) [ -d "${{a#*=}}" ] && {{ touch '{d}/profile'; stat -c '%a' "${{a#*=}}" > '{d}/mode'; }};; esac; done
 BEEPER_FAKE_BROWSER=1 exec '{e}' --exact browser_login::tests::fake_browser_process --quiet
 "#,
             d = dir.display(),
@@ -983,8 +1020,75 @@ BEEPER_FAKE_BROWSER=1 exec '{e}' --exact browser_login::tests::fake_browser_proc
         for a in flags {
             assert!(args.contains(&a), "{a} in {args:?}");
         }
+        assert!(!args.iter().any(|a| a.contains("no-sandbox")), "the sandbox stays on");
         assert!(dir.join("profile").exists(), "the profile is there while the browser runs");
         let profile = args.iter().find_map(|a| a.strip_prefix("--user-data-dir=")).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("mode")).unwrap().trim(), "700", "the profile is private");
         assert!(!Path::new(profile).exists(), "the profile is removed");
+    }
+
+    /// Only an absolute, normalized, executable path runs a browser given by `BEEPER_BROWSER`.
+    #[cfg(unix)]
+    #[test]
+    fn only_an_absolute_browser_path_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testing::temp_dir("browser-path");
+        let exe = dir.join("fake-chromium");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plain = dir.join("plain");
+        std::fs::write(&plain, "not a browser").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let vars = |browser: &str| {
+            let mut v: HashMap<String, String> = HashMap::new();
+            v.insert("BEEPER_BROWSER".into(), browser.into());
+            v.insert("PATH".into(), String::new());
+            v
+        };
+        assert_eq!(find_browser_in(&vars(&exe.display().to_string())), Some(exe.clone()));
+        assert_eq!(find_browser_in(&vars("relative/chromium")), None, "a relative path is refused");
+        assert_eq!(find_browser_in(&vars("sub/../fake-chromium")), None, "a traversal is refused");
+        assert_eq!(find_browser_in(&vars(&dir.display().to_string())), None, "a directory is not a browser");
+        assert_eq!(find_browser_in(&vars(&plain.display().to_string())), None, "a non-executable file is not a browser");
+        assert_eq!(find_browser_in(&vars("")), None, "an empty override finds nothing on an empty PATH");
+    }
+
+    /// The profile is only readable by its owner, and a profile left by a run that did not finish is swept once it
+    /// is older than a day.
+    #[cfg(unix)]
+    #[test]
+    fn the_profile_is_private_and_stale_profiles_are_swept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testing::temp_dir("profile-sweep");
+        let stale = dir.join("beeper-browser-login-1-0");
+        let fresh = dir.join("beeper-browser-login-2-0");
+        let other = dir.join("not-a-profile");
+        for d in [&stale, &fresh, &other] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        std::fs::File::open(&stale).unwrap().set_modified(old).unwrap();
+        sweep_stale_profiles(&dir);
+        assert!(!stale.exists(), "the stale profile is removed");
+        assert!(fresh.exists(), "a fresh profile stays");
+        assert!(other.exists(), "other files stay");
+        let p = super::Profile::new().unwrap();
+        let mode = std::fs::metadata(&p.0).unwrap().permissions().mode() & 0o777;
+        let path = p.0.clone();
+        assert_eq!(mode, 0o700, "the profile is only readable by its owner");
+        drop(p);
+        assert!(!path.exists(), "the profile is removed on drop");
+    }
+
+    /// A step whose login URL is not an https web page is refused before the browser starts.
+    #[tokio::test]
+    async fn a_non_https_login_url_is_refused() {
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "http://x.test/login", "not a url"] {
+            let cookies = Cookies { url: url.into(), fields: vec![field("ct0", "cookie", "ct0", true)], ..Cookies::default() };
+            let login = BrowserLogin::new(&cookies, "discord", "token");
+            let (input, output) = tokio::io::duplex(1 << 16);
+            let err = drive(input, output, &login).await.expect_err("the URL is refused");
+            assert!(err.contains("https"), "{url} gives {err}");
+        }
     }
 }

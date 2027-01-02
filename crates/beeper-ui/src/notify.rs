@@ -627,6 +627,34 @@ pub fn events() -> impl iced::futures::Stream<Item = Msg> {
     rx.map(|(id, action)| Msg::Event(id, action))
 }
 
+#[derive(Clone)]
+pub enum Msg {
+    Timer(String, u64),
+    /// A shown notification, with its chat and message.
+    Notified(Result<(u32, (String, String)), String>),
+    Event(u32, Option<String>),
+    /// The activation token of a notification that the user is about to act on.
+    Token(u32, String),
+}
+
+impl BeeperGuiApp {
+    pub(crate) fn notify_event(&mut self, msg: Msg) -> Task<UiMessage> {
+        match msg {
+            Msg::Timer(chat, timer) => return self.notify_timer(chat, timer),
+            Msg::Notified(Ok((id, note))) => _ = self.notifications.insert(id, note),
+            // Like Desktop, a desktop without a notification server shows no notifications and no error.
+            Msg::Notified(Err(e)) => eprintln!("notification: {e}"),
+            Msg::Event(id, action) => return self.notification_event(id, action),
+            // The token comes before the action, which shows the window with it.
+            Msg::Token(id, token) if self.notifications.contains_key(&id) || self.verify.note.as_ref().is_some_and(|n| n.0 == id) => {
+                self.activation_token = Some(token).filter(|t| !t.is_empty());
+            }
+            Msg::Token(..) => {}
+        }
+        self.settle()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,33 +776,5 @@ mod tests {
         assert_eq!(otp_code("Total 1,234.56 today"), None);
         assert_eq!(otp_code("Call 555"), None);
         assert_eq!(otp_code("abc123456"), None);
-    }
-}
-
-#[derive(Clone)]
-pub enum Msg {
-    Timer(String, u64),
-    /// A shown notification, with its chat and message.
-    Notified(Result<(u32, (String, String)), String>),
-    Event(u32, Option<String>),
-    /// The activation token of a notification that the user is about to act on.
-    Token(u32, String),
-}
-
-impl BeeperGuiApp {
-    pub(crate) fn notify_event(&mut self, msg: Msg) -> Task<UiMessage> {
-        match msg {
-            Msg::Timer(chat, timer) => return self.notify_timer(chat, timer),
-            Msg::Notified(Ok((id, note))) => _ = self.notifications.insert(id, note),
-            // Like Desktop, a desktop without a notification server shows no notifications and no error.
-            Msg::Notified(Err(e)) => eprintln!("notification: {e}"),
-            Msg::Event(id, action) => return self.notification_event(id, action),
-            // The token comes before the action, which shows the window with it.
-            Msg::Token(id, token) if self.notifications.contains_key(&id) || self.verify.note.as_ref().is_some_and(|n| n.0 == id) => {
-                self.activation_token = Some(token).filter(|t| !t.is_empty());
-            }
-            Msg::Token(..) => {}
-        }
-        self.settle()
     }
 }

@@ -50,7 +50,7 @@ impl Modal {
             Modal::RecoveryKey => "Recovery Key",
             Modal::ChangeEmail => "Change Email",
             // The `<title>` that `LegalNotices` renders stays in the body, after the head's, under React 18.
-            Modal::TokenRequest | Modal::AddToken | Modal::Legal => "Beeper",
+            Modal::TokenRequest | Modal::AddToken | Modal::Legal => "Rusty-Beeper",
         }
     }
 
@@ -60,7 +60,7 @@ impl Modal {
     }
 }
 
-/// beeper-rs's counterpart of Desktop's `dependencies.txt`: its license and the notices of what it bundles.
+/// Rusty-Beeper's counterpart of Desktop's `dependencies.txt`: its license and the notices of what it bundles.
 const LEGAL_NOTICES: &str = concat!(include_str!("../../../LICENSE"), "\n", include_str!("../../../NOTICE"));
 
 /// `gm`'s `maxWidth` of a modal window that resizes, at least 700. Its height has no limit.
@@ -138,7 +138,7 @@ impl BeeperGuiApp {
     }
 
     /// Desktop's `LegalNotices` (`_Ht`): its `dependencies.txt` in a `<pre>`, which wraps at any character, in
-    /// 16 px monospace inside 16 by 32 px on the elevated color, and scrolls. beeper-rs's notices are its license and
+    /// 16 px monospace inside 16 by 32 px on the elevated color, and scrolls. Rusty-Beeper's notices are its license and
     /// its NOTICE file.
     fn view_legal_notices(&self) -> El<'_> {
         let p = &self.pal;
@@ -182,7 +182,7 @@ mod tests {
             let _ = app.update(m);
         }
         let id = app.modal_window(Modal::Legal).expect("Legal Notices opens its window");
-        assert_eq!(app.title(id), "Beeper");
+        assert_eq!(app.title(id), "Rusty-Beeper");
         let shape = Modal::Legal.shape();
         assert!(shape.size == Size::new(500.0, 450.0) && !shape.resizable && shape.frame);
         let mut sim = simulator(app.view_modal(Modal::Legal));

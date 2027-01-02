@@ -35,7 +35,7 @@ async fn the_server_keeps_answering_after_running_out_of_files() {
     drop(clients);
     nofile(&soft);
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    stream.write_all(b"GET /v1/info HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").await.unwrap();
+    stream.write_all(b"GET /v1/info HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n").await.unwrap();
     let mut out = Vec::new();
     timeout(Duration::from_secs(10), stream.read_to_end(&mut out)).await.expect("the server answers").unwrap();
     assert!(out.starts_with(b"HTTP/1.1 200 OK"), "{}", String::from_utf8_lossy(&out));

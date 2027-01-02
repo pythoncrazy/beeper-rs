@@ -4,7 +4,7 @@ exclude = ["vendor/cryoglyph", "vendor/iced_graphics", "vendor/iced_tiny_skia", 
 resolver = "2"
 
 [workspace.package]
-version = "4.3.308"
+version = "4.3.462"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/pythoncrazy/beeper-rs"

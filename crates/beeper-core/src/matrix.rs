@@ -1,3 +1,6 @@
+use crate::call::Signal;
+use crate::call_session;
+use crate::call_signal::CallEventContent;
 use crate::codec::truthy;
 use crate::config::{now_rfc3339_millis, now_unix_millis, rfc3339_from_millis};
 use crate::import::DesktopCrypto;
@@ -40,6 +43,7 @@ use matrix_sdk::ruma::events::room::message::{Relation, RoomMessageEventContent}
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::tag::{TagInfo, TagName};
+use matrix_sdk::ruma::events::ToDeviceEvent;
 use matrix_sdk::ruma::events::{GlobalAccountDataEventType, Mentions, RoomAccountDataEventType, StateEventType};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedEventId, OwnedUserId};
@@ -1753,6 +1757,15 @@ async fn sync_space(store: &SharedStore, room: &Room) {
     match st.network_spaces.iter().position(|n| n.id == space.id) {
         Some(i) => st.network_spaces[i] = space,
         None => st.network_spaces.push(space),
+    }
+}
+
+/// The invites of the user's own network bridges: the bridge bots are the users whose localpart ends in `bot` on the
+/// Beeper homeservers. Desktop joins those rooms as normal chats instead of a message request.
+fn bridge_invite(inviter: &str) -> bool {
+    match inviter.split_once(':') {
+        Some((name, domain)) => name.ends_with("bot") && matches!(domain, "beeper.local" | "beeper.com"),
+        None => false,
     }
 }
 
@@ -5422,7 +5435,7 @@ pub async fn devices(client: Client) -> Result<Vec<DeviceInfo>, String> {
 }
 
 /// Desktop SDK's `DeviceMetadata` of this device. The SDK sends Go's `runtime.GOOS` and `GOARCH` as `os` and
-/// `architecture`. It leaves out `os_version` on a computer, and beeper-rs has no SDK build for the
+/// `architecture`. It leaves out `os_version` on a computer, and Rusty-Beeper has no SDK build for the
 /// `build_git_commit`, `build_git_branch` and `build_go_version` that the SDK adds.
 fn device_metadata(device_id: &str) -> Value {
     let os = match std::env::consts::OS {
@@ -5549,6 +5562,34 @@ async fn verification_requested(ev: ToDeviceKeyVerificationRequestEvent, client:
             begin(&store, request, "device", Some(VerificationDevice { id: ev.content.from_device.to_string(), name }));
         }
         Err(e) => store.write().matrix_error = Some(e.to_string()),
+    }
+}
+
+/// A call signalling message from a peer: the `im.beeper.rs.call` to-device event of a 1:1 call. The sync loop's
+/// handler acts on it: an invite opens the callee session, and the rest drive the call that is running. Signals
+/// this device sent itself are ignored, like the SDK does with its own events.
+async fn on_call_signal(ev: ToDeviceEvent<CallEventContent>, client: Client, store: Ctx<SharedStore>) {
+    if client.user_id() == Some(&*ev.sender) {
+        return;
+    }
+    let signal = ev.content.signal;
+    let result = match signal {
+        // An invite opens the callee session. The room of a 1:1 call is the DM with the peer, which the UI opens
+        // when the call is answered, so the session starts without one.
+        Signal::Invite { call_id, offer, .. } => {
+            let r = call_session::accept_call(client, String::new(), ev.sender.to_string(), call_id, offer).await;
+            // An accepted incoming call starts its audio: the UI opens the microphone and the speaker and waits
+            // for the call to connect.
+            if r.is_ok() {
+                let tx = store.read().call_tx.clone();
+                tx.send(()).ok();
+            }
+            r
+        }
+        _ => call_session::handle_incoming(signal).await,
+    };
+    if let Err(e) = result {
+        store.write().matrix_error = Some(format!("Could not handle the call signal: {e}"));
     }
 }
 
@@ -5788,6 +5829,7 @@ pub async fn run(store: SharedStore) {
     tokio::spawn(retry_after_backup(client.clone(), store.clone()));
     client.add_event_handler_context(store.clone());
     client.add_event_handler(verification_requested);
+    client.add_event_handler(on_call_signal);
     // Like Desktop's SDK, the state is `initialized` when the device knows the identity of the account. When the
     // query fails, the first sync reads the state.
     let identity = async {
@@ -5941,7 +5983,18 @@ async fn on_sync(client: &Client, store: &SharedStore, r: matrix_sdk::Result<mat
             // The writes of the rooms make one SQLite commit.
             let tx = SyncTx::begin(store);
             for id in resp.rooms.invited.keys() {
-                sync_invite(store, &client.get_room(id).expect("an invited room is known"), &globals).await;
+                let room = client.get_room(id).expect("an invited room is known");
+                // Desktop accepts the invites of its own network bridges as normal chats: the bridge bot invites the
+                // user to the rooms of their own network. Only unknown senders' invites become message requests.
+                let bridge = room
+                    .invite_details()
+                    .await
+                    .ok()
+                    .is_some_and(|invite| bridge_invite(invite.inviter_id.as_str()));
+                if bridge && room.join().await.is_ok() {
+                    continue;
+                }
+                sync_invite(store, &room, &globals).await;
             }
             for (id, update) in resp.rooms.left {
                 match client.get_room(&id) {
@@ -6024,6 +6077,18 @@ async fn on_sync(client: &Client, store: &SharedStore, r: matrix_sdk::Result<mat
 mod tests {
     use crate::testing::{stub_message, stub_page, stub_store, stub_sync};
     use serde_json::{json, Value};
+
+    /// The invites of the user's own network bridges are the bots of the Beeper homeservers; every other invite is a
+    /// message request.
+    #[test]
+    fn the_bridge_invites_are_the_bots_of_the_beeper_homeservers() {
+        assert!(super::bridge_invite("@whatsappbot:beeper.local"));
+        assert!(super::bridge_invite("@telegrambot:beeper.com"));
+        assert!(!super::bridge_invite("@emissarymd:beeper.com"));
+        assert!(!super::bridge_invite("@stranger:example.org"));
+        assert!(!super::bridge_invite("whatsappbot"));
+        assert!(!super::bridge_invite("@bot:example.org"));
+    }
 
     /// The request of a new device is sent again only while it shows and no device took it: not after the other
     /// device accepted it or it ended, and not when the user moved on to another verification.
@@ -6357,9 +6422,9 @@ mod tests {
     async fn device_metadata_like_desktop() {
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
         use std::sync::{Arc, Mutex};
-        let meta = json!({ "device_id": "DEV", "app_type": "desktop", "app_name": "Beeper Desktop v4 (Linux)",
-            "app_version": "4.3.308", "device_model": "Linux PC", "device_type": "computer", "os": "linux",
-            "architecture": "amd64" });
+        let meta = json!({ "device_id": "DEV", "app_type": "desktop", "app_name": crate::config::DEVICE_NAME,
+            "app_version": crate::config::APP_VERSION, "device_model": crate::config::DEVICE_MODEL, "device_type": "computer",
+            "os": "linux", "architecture": "amd64" });
         // The account data of the second and the third sync: the metadata that the first start set, then the
         // metadata of Desktop's SDK, with its build.
         let stored = Arc::new(Mutex::new(Value::Null));
@@ -8225,7 +8290,7 @@ mod tests {
         for b in [&image, &reaction, &body("/send/m.sticker/")] {
             assert_eq!(
                 (&b["com.beeper.origin_client_type"], &b["com.beeper.origin_client_version"]),
-                (&json!("desktop"), &json!("4.3.308"))
+                (&json!("desktop"), &json!(crate::config::APP_VERSION))
             );
         }
         assert_eq!(image["com.beeper.origin_client_ts"].as_i64(), crate::config::millis_from_rfc3339(&echo.timestamp));

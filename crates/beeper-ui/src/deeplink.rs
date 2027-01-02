@@ -13,7 +13,7 @@ pub const SCHEME: &str = "beeper://";
 pub const ACTIVATION_TOKEN_ARG: &str = "--xdg-activation-token=";
 
 /// The networks whose Desktop platform name (`platform.name` without `bridge-`, Desktop's `Uae`) is not the
-/// beeper-rs bridge ID.
+/// Rusty-Beeper bridge ID.
 const PLATFORMS: [(&str, &str); 7] = [
     ("discord", "discordgo"),
     ("slack", "slackgo"),
@@ -59,7 +59,7 @@ fn parse(link: &str) -> Option<(Vec<String>, HashMap<String, String>)> {
     Some((parts, query))
 }
 
-/// Desktop's `registerLinuxConfig` desktop entry, as Beeper-RS. Its name is the install ID, which the window and the
+/// Desktop's `registerLinuxConfig` desktop entry, as Rusty-Beeper. Its name is the install ID, which the window and the
 /// launcher badge use.
 #[cfg(target_os = "linux")]
 fn desktop_entry(exe: &str, icon: &str) -> String {
@@ -85,7 +85,7 @@ fn exec_program(exe: &str) -> String {
 }
 
 /// Removes the entry that older builds installed in `apps` under Desktop's name, which hid Desktop's own entry. Only
-/// an entry with the beeper-rs `icon` goes, so Desktop's entry stays.
+/// an entry with the Rusty-Beeper `icon` goes, so Desktop's entry stays.
 #[cfg(target_os = "linux")]
 fn drop_old_entry(apps: &std::path::Path, icon: &std::path::Path) -> Result<(), String> {
     let old = apps.join(format!("{}.desktop", beeper_core::config::APP_BUNDLE_ID));
@@ -107,7 +107,7 @@ pub fn register() -> Result<(), String> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let data = std::env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), Into::into);
     let name = format!("{}.desktop", beeper_core::config::INSTALL_ID);
-    let (entry, icon) = (data.join("applications").join(&name), data.join("icons/beeper-rs.png"));
+    let (entry, icon) = (data.join("applications").join(&name), data.join("icons/rusty-beeper.png"));
     drop_old_entry(&data.join("applications"), &icon)?;
     let write = |path: &std::path::Path, bytes: &[u8]| {
         let dir = path.parent().expect("a file in a folder");
@@ -364,20 +364,20 @@ mod tests {
         );
     }
 
-    /// beeper-rs installs as Beeper-RS next to Desktop, and takes back the entry that older builds wrote under
+    /// Rusty-Beeper installs as Rusty-Beeper next to Desktop, and takes back the entry that older builds wrote under
     /// Desktop's name, but not Desktop's own entry.
     #[cfg(target_os = "linux")]
     #[test]
-    fn installs_as_beeper_rs_next_to_desktop() {
-        let entry = desktop_entry("/b/beeper-rs", "/d/icons/beeper-rs.png");
-        assert!(entry.contains("\nName=Beeper-RS\n") && entry.contains("\nStartupWMClass=beeper-rs\n"), "{entry}");
+    fn installs_as_rusty_beeper_next_to_desktop() {
+        let entry = desktop_entry("/b/rusty-beeper", "/d/icons/rusty-beeper.png");
+        assert!(entry.contains("\nName=Rusty-Beeper\n") && entry.contains("\nStartupWMClass=rusty-beeper\n"), "{entry}");
         let apps = beeper_core::testing::temp_dir("old-entry");
         let old = apps.join("com.automattic.beeper.desktop.desktop");
-        let icon = std::path::Path::new("/d/icons/beeper-rs.png");
+        let icon = std::path::Path::new("/d/icons/rusty-beeper.png");
         std::fs::write(&old, "[Desktop Entry]\nName=Beeper\nIcon=beeper-desktop\n").unwrap();
         drop_old_entry(&apps, icon).unwrap();
         assert!(old.exists(), "Desktop's own entry stays");
-        std::fs::write(&old, entry.replace("Beeper-RS", "Beeper")).unwrap();
+        std::fs::write(&old, entry.replace("Rusty-Beeper", "Beeper")).unwrap();
         drop_old_entry(&apps, icon).unwrap();
         assert!(!old.exists(), "the entry of an older build goes");
         drop_old_entry(&apps, icon).unwrap();

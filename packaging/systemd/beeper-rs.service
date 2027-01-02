@@ -1,0 +1,67 @@
+# Hardened systemd user unit for the beeper-rs Desktop API server (testing variant).
+#
+# This runs the headless API server, not the GUI. The GUI is started from the desktop session.
+# Install it as a user unit and enable it for your user:
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp packaging/systemd/beeper-rs.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now beeper-rs.service
+#
+# Check the sandbox with: systemd-analyze security beeper-rs.service
+#
+# If the service does not start, remove the directives in this order and test again:
+# MemoryDenyWriteExecute, ProtectSystem, ProtectHome, then the ReadWritePaths.
+
+[Unit]
+Description=Beeper-RS Desktop API server (testing variant)
+Documentation=https://github.com/EmissaryMD/Rusty-Beeper/blob/main/docs/security.md
+
+[Service]
+# Headless API on loopback. Change the path to match where you installed the binary, and add
+# --data-dir if the data folder is not the default. The port must be free.
+ExecStart=%h/.local/bin/beeper-rs serve --host 127.0.0.1 --port 23373
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+# --- Sandbox ---
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectProc=invisible
+ProcSubset=pid
+PrivateTmp=true
+PrivateDevices=true
+MemoryDenyWriteExecute=true
+
+# The data folder and the single-instance socket are the only writable paths. The socket lives in
+# XDG_RUNTIME_DIR (%t). If you run with ALLOW_MULTIPLE_INSTANCES=true, you can drop %t.
+# Extend this list if --data-dir or BEEPER_RS_DATA_DIR points somewhere else.
+ReadWritePaths=%h/.config/beeper-rs %t
+
+# Optional, stricter: uncomment after you test that the service still starts.
+# SystemCallFilter=@system-service
+# SystemCallErrorNumber=EPERM
+
+# Secrets at rest (opt-in). The passphrase comes from the OS keyring — the Secret Service of a D-Bus session on
+# Linux — and is generated on first use; set BEEPER_SECRET_PASSPHRASE in a 600-permission file to override it, not
+# in this unit and not on a command line. The leading dash makes the file optional, so the service starts without it.
+# Environment=BEEPER_ENCRYPT_SECRETS=1
+# EnvironmentFile=-%h/.config/beeper-rs/secrets.env
+
+[Install]
+WantedBy=default.target

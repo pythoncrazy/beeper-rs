@@ -1,6 +1,13 @@
 /target/
+/dist/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
 **/*.rs.bk
 *.pdb
+__pycache__/
+*.pyc
+*.cdx.json
 
 *.db
 *.db-wal

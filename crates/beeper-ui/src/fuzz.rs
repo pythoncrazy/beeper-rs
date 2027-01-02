@@ -1372,7 +1372,7 @@ fn send_later_like_desktop() {
     let _ = app.update(UiMessage::KeyPressed(Key::Character("l".into()), Modifiers::CTRL | Modifiers::SHIFT));
     assert_eq!(app.cmd_submenu, Some(commands::SubMenu::Schedule(Vec::new())), "Ctrl Shift L opens Send Later");
     assert!(app.cmd_no_reply, "the choice starts at If no reply");
-    let footer = "Send Later messages can only send if Beeper app is running (and your computer is awake)";
+    let footer = "Send Later messages can only send if Rusty-Beeper app is running (and your computer is awake)";
     assert!(simulator(app.view_main()).find(footer).is_ok());
     let _ = app.update(UiMessage::CommandBar(commands::Msg::Query("friday at 5pm".into())));
     let _ = app.update(UiMessage::KeyPressed(Key::Named(Named::Enter), Modifiers::empty()));
@@ -3778,7 +3778,7 @@ fn devices_offer_the_app_like_desktop() {
     let _ = app.update(UiMessage::Settings(settings::Msg::DevicesLoaded(Ok(vec![
         device("Beeper Desktop", Some("Linux PC"), Some("computer")),
         device("Beeper iPad", Some("iPad Air"), Some("tablet")),
-        device("beeper-rs", None, None),
+        device("Rusty-Beeper", None, None),
     ]))));
     let mut sim = simulator(app.view_settings());
     assert!(sim.find("Linux PC").is_ok() && sim.find("iPad Air").is_ok(), "the device metadata model shows");
@@ -3881,7 +3881,7 @@ fn approve_connection_like_desktop() {
     let (_, mut rx) = ask(&mut app, Some("1.2"));
     // Desktop's `modal-6` window over the main window, titled with the app's name.
     let window = app.modal_window(Modal::TokenRequest).expect("the request opens its window");
-    assert_eq!(app.title(window), "Beeper");
+    assert_eq!(app.title(window), "Rusty-Beeper");
     assert!(simulator(app.view_main()).find("Approve connection").is_err(), "nothing over the main window");
     let mut sim = simulator(app.view_modal(Modal::TokenRequest));
     for label in ["Approve connection", "Allow sensitive actions", "Expires in", "Decline", "Approve"] {
@@ -4950,7 +4950,7 @@ fn the_menu_bar_shows_with_alt_like_desktop() {
     alt(&mut app, &[]);
     assert_eq!(app.menu_bar, Some(None), "Alt shows the menu bar");
     let titles: Vec<String> = app.menus().into_iter().map(|m| m.0).collect();
-    assert_eq!(titles, ["Beeper", "File", "Edit", "View", "Window", "Help"]);
+    assert_eq!(titles, ["Rusty-Beeper", "File", "Edit", "View", "Window", "Help"]);
     alt(&mut app, &[]);
     assert_eq!(app.menu_bar, None, "and Alt hides it");
     alt(&mut app, &[Some(Key::Character("f".into()))]);
@@ -5781,7 +5781,7 @@ fn hotkey_recorder_like_desktop() {
     let mut sim = simulator(app.view_settings());
     assert!(sim.find("Ctrl Shift K").is_ok());
     drop(sim);
-    assert!(simulator(app.view_main()).find("Beeper has to be relaunched for all hotkey changes to take effect").is_ok());
+    assert!(simulator(app.view_main()).find("Rusty-Beeper has to be relaunched for all hotkey changes to take effect").is_ok());
     let _ = app.update(UiMessage::Hotkeys(hotkeys::Msg::Revert("Search")));
     assert_eq!(keys(&app), "ctrl+k");
     let _ = app.update(UiMessage::Hotkeys(hotkeys::Msg::Record("Switch First 9 Chats Modifier")));
@@ -10473,7 +10473,7 @@ fn main_window_keeps_its_state_like_desktop() {
     let main = app.main_window.expect("a main window");
     let _ = app.update(UiMessage::SelectChat(beeper_core::store::NOTE_CHAT_ID.into()));
     let title = app.store.read().chats.iter().find(|c| c.id == beeper_core::store::NOTE_CHAT_ID).unwrap().title.clone();
-    assert_eq!(app.title(main), format!("Beeper | {title}"));
+    assert_eq!(app.title(main), format!("Rusty-Beeper | {title}"));
 }
 
 /// Desktop keeps only the size and the maximized state of the chat and Media windows (`sizeOnly`): a chat window opens
@@ -10938,7 +10938,7 @@ fn sign_in_keyboard_and_errors_like_desktop() {
     let shows = |app: &BeeperGuiApp, label: &str| simulator(app.view_login()).find(label).is_ok();
     key(&mut app, Named::Tab, Modifiers::SHIFT);
     let _ = app.update(UiMessage::WindowText(id, " ".into()));
-    assert!(shows(&app, "Google sign-in is not available in beeper-rs. Use email."), "Space presses Google");
+    assert!(shows(&app, "Google sign-in is not available in Rusty-Beeper. Use email."), "Space presses Google");
     let _ = app.update(LoginMsg::CloseToast.into());
     assert!(app.login.toast.is_none(), "the close button of the toast hides it");
     key(&mut app, Named::Tab, Modifiers::empty());
@@ -11026,7 +11026,7 @@ fn the_sign_in_window_has_the_menu_bar_and_the_shortcuts_like_desktop() {
     let shows = |app: &BeeperGuiApp, label: &str| simulator(app.view(id)).find(label).is_ok();
     assert!(shows(&app, "Window") && shows(&app, "Continue with Email"), "the menu bar is over the sign-in screen");
     let _ = app.update(UiMessage::MenuBar(menubar::Msg::Show(Some(Some(0)))));
-    for item in ["About Beeper", "Minimize to Tray", "Alt+Ctrl+Q", "Logout of Beeper...", "Quit Beeper", "Ctrl+Q"] {
+    for item in ["About Rusty-Beeper", "Minimize to Tray", "Alt+Ctrl+Q", "Logout of Beeper...", "Quit Rusty-Beeper", "Ctrl+Q"] {
         assert!(shows(&app, item), "the Beeper menu has {item}");
     }
     assert!(!shows(&app, "Preferences"), "the items of a signed-in account wait for the sign-in");

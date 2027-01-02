@@ -37,8 +37,7 @@ fn role(label: &str, keys: &str, msg: UiMessage) -> Item {
 }
 
 impl BeeperGuiApp {
-    /// Desktop's `menubar` template, without what beeper-rs has nothing for: Check for Updates and the roles of macOS
-    /// only.
+    /// Desktop's `menubar` template, without the roles of macOS only.
     pub(crate) fn menus(&self) -> Vec<(String, Vec<Item>)> {
         let st = self.store.read();
         let hotkey = |label: &str, name: &'static str| {
@@ -57,7 +56,7 @@ impl BeeperGuiApp {
             };
             plain(trf("Logout of %s...", &[&"Beeper"]), msg)
         };
-        let mut beeper = vec![plain(trf("About %s", &[&"Beeper"]), UiMessage::Settings(settings::Msg::Open(SettingsTab::About)))];
+        let mut beeper = vec![plain(trf("About %s", &[&"Rusty-Beeper"]), UiMessage::Settings(settings::Msg::Open(SettingsTab::About)))];
         if signed_in {
             beeper.extend([
                 None,
@@ -72,7 +71,7 @@ impl BeeperGuiApp {
         if st.settings.on("showTrayIcon") {
             beeper.extend([hotkey(&trf("Minimize to %s", &[&"Tray"]), "Minimize To Tray"), None]);
         }
-        beeper.extend([logout(), hotkey(&trf("Quit %s", &[&"Beeper"]), "Quit App")]);
+        beeper.extend([logout(), hotkey(&trf("Quit %s", &[&"Rusty-Beeper"]), "Quit App")]);
         // The menu bar of the sign-in window acts on it, which Desktop does not let maximize.
         let main = self.main_window.or(self.login_window);
         let file = vec![
@@ -114,6 +113,8 @@ impl BeeperGuiApp {
             role("Bring All to Front", "", UiMessage::Noop),
         ];
         let mut help = vec![
+            plain(tr("Check for Updates").into(), UiMessage::CheckUpdates),
+            None,
             hotkey(tr("Report a Problem"), "Report a Problem"),
             url(trf("Open %s Help", &[&"Beeper"]), "https://help.beeper.com/?ref=desktop-app"),
             None,
@@ -129,7 +130,7 @@ impl BeeperGuiApp {
             help.extend([None, logout()]);
         }
         vec![
-            ("Beeper".into(), beeper),
+            ("Rusty-Beeper".into(), beeper),
             (trx("File", "desktop menu title").into(), file),
             ("Edit".into(), edit),
             (tr("View").into(), view),

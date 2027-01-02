@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// The routes of the module, or `None` for another route. Desktop's `createChat` with `mode: "start"` is
-/// `startChat`, and beeper-rs's `mode: "merge"` stays with the other chat routes.
+/// `startChat`, and Rusty-Beeper's `mode: "merge"` stays with the other chat routes.
 pub(super) fn route(store: &SharedStore, method: &str, segs: &[&str], r: &Req) -> Option<Reply> {
     match (method, segs) {
         ("POST", ["v1", "chats"]) => match r.str("mode") {

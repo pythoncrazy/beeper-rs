@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Beeper (testing)
+GenericName=Instant messaging
+Comment=Unofficial native Rust client for the Beeper Desktop API
+Exec=beeper-rs %U
+Icon=beeper-rs
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=beeper;matrix;chat;messaging;
+StartupWMClass=beeper-rs
+MimeType=x-scheme-handler/beeper;

@@ -15,6 +15,7 @@ impl StatusCode {
     pub const NOT_MODIFIED: Self = Self(304);
     pub const BAD_REQUEST: Self = Self(400);
     pub const UNAUTHORIZED: Self = Self(401);
+    pub const FORBIDDEN: Self = Self(403);
     pub const NOT_FOUND: Self = Self(404);
     pub const CONFLICT: Self = Self(409);
     pub const PAYLOAD_TOO_LARGE: Self = Self(413);
@@ -202,7 +203,12 @@ pub async fn read_message<S: AsyncRead + AsyncWrite + Unpin>(
         if k.is_empty() || k.contains(|c: char| c.is_ascii_whitespace()) {
             return Err(BAD);
         }
-        if headers.insert(k.to_ascii_lowercase(), v.trim().to_string()).is_some() && k.eq_ignore_ascii_case("content-length") {
+        if headers.insert(k.to_ascii_lowercase(), v.trim().to_string()).is_some()
+            && matches!(
+                k.to_ascii_lowercase().as_str(),
+                "content-length" | "host" | "origin" | "authorization" | "content-type" | "transfer-encoding"
+            )
+        {
             return Err(BAD);
         }
     }

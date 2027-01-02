@@ -7,6 +7,13 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# Beeper Desktop's KLIPY API key for the GIF picker. On by default, so a `--no-default-features` build carries no
+# third-party key; see the roadmap.
+default = ["klipy", "opus"]
+klipy = []
+# The Opus audio codec of a call. On by default, so the default build carries a real call codec; the
+# `opus` crate builds libopus from source (its `bundled` feature), which needs cmake and a C compiler.
+opus = ["dep:opus"]
 # The stub homeserver and bridges of `bridge_stub` and the fixtures of `testing`, for the tests of other crates.
 stub = []
 
@@ -19,6 +26,19 @@ serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
 matrix-sdk = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "qrcode"] }
+# The WebRTC stack for 1:1 calls: the peer connection (ICE, DTLS, SRTP) and the Opus codec. The default
+# features are the Tokio runtime and the ring crypto provider, which match the rest of the app.
+webrtc = "0.21"
+# The media and codec types of the WebRTC stack (the track descriptor, the codec parameters, the RTP
+# packet, and the depacketizer), which `webrtc` does not re-export. The version matches `webrtc`.
+rtc = "0.21.5"
+# The byte buffer of an RTP sample's payload.
+bytes = "1"
+# The Opus audio codec of a call. The `opus` crate builds libopus from source (its `bundled` feature),
+# so no system opus is needed; it needs cmake and a C compiler at build time.
+opus = { version = "0.4", optional = true }
+# The async event handler trait of the webrtc peer connection.
+async-trait = "0.1"
 futures-util = "0.3.34"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 mime = "0.3.17"
@@ -34,6 +54,11 @@ ctr = "0.10.1"
 matrix-sdk-crypto = { version = "0.19.1", default-features = false }
 vodozemac = { version = "0.11.1", default-features = false, features = ["low-level-api"] }
 pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
+# The self-update of the testing variant: BLAKE2b-512 over the release asset (what minisign prehashes with), and
+# the base64 of the signature files. The archive readers are target-specific, below.
+blake2 = "0.10"
+digest = "0.10"
+base64 = "0.22"
 foldhash = "0.2.0"
 unicode-normalization = "0.1.26"
 unicode-properties = "0.1.5"
@@ -41,6 +66,25 @@ regex = { version = "1.13.1", default-features = false, features = ["std", "unic
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+# The archive reader of the release asset on Linux and macOS: the tar.gz of the testing variant.
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The OS keyring of the at-rest passphrase: the Secret Service of a D-Bus session, in pure Rust over zbus — no
+# libdbus at build time. The crypto-rust feature keeps the Dh session pure Rust too, and rt-async-io gives zbus
+# its default async runtime, the same feature set the rest of the workspace gives it.
+secret-service = { version = "5", features = ["crypto-rust", "rt-async-io"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The OS keyring of the at-rest passphrase: the login keychain.
+security-framework = "3"
+
+[target.'cfg(windows)'.dependencies]
+# The zip reader of the release asset on Windows.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+# The OS keyring of the at-rest passphrase: DPAPI over a file in the data dir.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

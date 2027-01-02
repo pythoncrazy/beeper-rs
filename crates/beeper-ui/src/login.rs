@@ -511,7 +511,7 @@ fn open_email_client() -> Task<UiMessage> {
     })
 }
 
-/// An error of beeper-rs itself, which shows in the toast like a network error.
+/// An error of Rusty-Beeper itself, which shows in the toast like a network error.
 fn local_error(message: String) -> CloudError {
     CloudError { status: 0, message, errcode: None, body: None }
 }
@@ -857,7 +857,7 @@ impl BeeperGuiApp {
                 self.login = Login::default();
             }
             LoginMsg::Show(s) => return self.show_screen(s),
-            LoginMsg::Google => l.toast = Some("Google sign-in is not available in beeper-rs. Use email.".into()),
+            LoginMsg::Google => l.toast = Some("Google sign-in is not available in Rusty-Beeper. Use email.".into()),
             msg @ (LoginMsg::Email(..)
             | LoginMsg::User(..)
             | LoginMsg::Password(..)
@@ -1265,7 +1265,7 @@ impl BeeperGuiApp {
         let (l, p) = (&self.login, &self.pal);
         let dir = l.source.as_deref().expect("import screen has a Beeper Desktop dir").display().to_string();
         let info = format!(
-            "beeper-rs found Beeper Desktop data in\n{dir}\n\nCopy your account and chats into beeper-rs? Beeper Desktop stays unchanged."
+            "Rusty-Beeper found Beeper Desktop data in\n{dir}\n\nCopy your chats, messages, and settings into Rusty-Beeper? This is a one-way copy: Beeper Desktop stays unchanged and nothing is deleted. Sign in afterwards to finish the import."
         );
         column![
             Space::new().height(40),
@@ -1389,7 +1389,7 @@ impl BeeperGuiApp {
             container(slot).padding(2).style(bordered_box(CLEAR, edge, 2.0, 14.0)).into()
         }))
         .spacing(4);
-        // Each slot of Desktop is an input; beeper-rs takes their typing and pastes in one empty input over them,
+        // Each slot of Desktop is an input; Rusty-Beeper takes their typing and pastes in one empty input over them,
         // and its keys in `code_key`. A press focuses the first empty slot.
         let capture = text_input("", "")
             .id(CODE_INPUT)

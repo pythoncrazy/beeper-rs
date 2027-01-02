@@ -1,0 +1,37 @@
+[package]
+name = "beeper-rs-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+beeper-core = { path = "../crates/beeper-core" }
+beeper-api = { path = "../crates/beeper-api" }
+tokio = { version = "1", features = ["rt", "io-util"] }
+
+[workspace]
+
+[[bin]]
+name = "http_parser"
+path = "fuzz_targets/http_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import_data"
+path = "fuzz_targets/import_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_sealed"
+path = "fuzz_targets/open_sealed.rs"
+test = false
+doc = false
+bench = false

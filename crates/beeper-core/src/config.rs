@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 
 pub const APP_BUNDLE_ID: &str = "com.automattic.beeper.desktop";
 pub const APP_NAME: &str = "Beeper";
-/// The Linux desktop entry, window class and launcher name of beeper-rs. They differ from Desktop's
+/// The Linux desktop entry, window class and launcher name of Rusty-Beeper. They differ from Desktop's
 /// `com.automattic.beeper.desktop` and "Beeper", so that the two apps install side by side. The Desktop API still
 /// answers with Desktop's bundle ID, which clients check.
-pub const INSTALL_ID: &str = "beeper-rs";
-pub const INSTALL_NAME: &str = "Beeper-RS";
-pub const APP_VERSION: &str = "4.3.308";
+pub const INSTALL_ID: &str = "rusty-beeper";
+pub const INSTALL_NAME: &str = "Rusty-Beeper";
+pub const APP_VERSION: &str = "4.3.462";
 /// Desktop's `DEFAULT_DEVICE_NAME`: "Beeper Desktop v4" and the platform. It names the Matrix device at the login,
 /// and Desktop's SDK publishes it as the `app_name` of the device metadata.
 pub const DEVICE_NAME: &str = if cfg!(target_os = "macos") {
@@ -43,7 +43,6 @@ pub const SERVER_ENVS: [(&str, &str); 4] =
     [("production", "beeper.com"), ("staging", "beeper-staging.com"), ("dev", "beeper-dev.com"), ("local", "beeper.localtest.me")];
 pub const DEFAULT_USER_ID: &str = "@alex:beeper.com";
 pub const DEFAULT_DEVICE_ID: &str = "BEEPER_RS_DEV01";
-pub const DEFAULT_TOKEN: &str = "bp_tok_beeper_rs_default_secret";
 pub const DEFAULT_RECOVERY_CODE: &str = "EsTc 9K4p Lm2Q Xv8N Beeper RsKey 2026";
 pub const WS_CHANNEL_CAPACITY: usize = 512;
 pub const DATA_FOLDER_PREFIX: &str = "beeper-rs";
@@ -67,6 +66,9 @@ pub struct CentralConfig {
     pub launch_host: bool,
     /// The Desktop API listens on all interfaces, and `host` is the external address.
     pub remote: bool,
+    /// Seal the access token at rest with the `BEEPER_SECRET_PASSPHRASE` passphrase. Off by default, so the stored
+    /// token stays plaintext unless encryption is opted into. See the roadmap; the OS keyring is the production source.
+    pub encrypt_secrets: bool,
     /// The `beeper://` link in the launch arguments, which the app opens when it starts.
     pub link: Option<String>,
 }
@@ -86,6 +88,7 @@ impl CentralConfig {
             demo: false,
             launch_host: false,
             remote: false,
+            encrypt_secrets: encrypt_secrets_from_env(),
             link: None,
             api_url: DEFAULT_API_URL.into(),
             homeserver: DEFAULT_HOMESERVER.into(),
@@ -101,6 +104,11 @@ impl CentralConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
     }
+}
+
+/// Whether secrets-at-rest encryption is opted into, from the `BEEPER_ENCRYPT_SECRETS` environment variable.
+fn encrypt_secrets_from_env() -> bool {
+    matches!(std::env::var("BEEPER_ENCRYPT_SECRETS").as_deref(), Ok("1") | Ok("true") | Ok("yes"))
 }
 
 impl Default for BeeperSettings {
@@ -171,7 +179,7 @@ pub const NETWORK_SPECS: [NetworkSpec; 25] = [
     net(Bluesky, "bluesky", "bluesky", "Bluesky", [0, 133, 255], [T, F, F, F, F]),
 ];
 
-/// The Beeper Cloud bridge of a network (Desktop's cloud platforms), if beeper-rs can add an account on it.
+/// The Beeper Cloud bridge of a network (Desktop's cloud platforms), if Rusty-Beeper can add an account on it.
 pub fn cloud_bridge(n: &NetworkSpec) -> Option<&'static str> {
     match n.bridge_id {
         "hungryserv" | "imessage" | "bluesky" => None,
@@ -493,6 +501,11 @@ pub fn now_rfc3339_millis() -> String {
 mod tests {
     use super::parse_when;
     use chrono::{TimeZone, Utc};
+
+    #[test]
+    fn app_version_matches_the_package_version() {
+        assert_eq!(crate::config::APP_VERSION, env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn parse_when_reads_desktops_suggestions() {

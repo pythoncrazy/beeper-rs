@@ -1,4 +1,4 @@
-//! The one way out of the process: every HTTP client of beeper-rs is built here, and the demo closes it. A demo
+//! The one way out of the process: every HTTP client of Rusty-Beeper is built here, and the demo closes it. A demo
 //! process calls [`go_offline`] once its store is open, and from then on each connection of these clients fails
 //! before it looks up a name or opens a socket, so that no flow of the demo reaches Beeper, KLIPY or a web page with
 //! the demo's made-up token. The clippy configuration of the workspace forbids building a client anywhere else.

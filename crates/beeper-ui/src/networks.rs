@@ -35,7 +35,7 @@ pub enum Msg {
     Account(String),
 }
 
-/// Desktop's `addableNetworks` entry of a network on Linux, where beeper-rs adds accounts on the Beeper Cloud
+/// Desktop's `addableNetworks` entry of a network on Linux, where Rusty-Beeper adds accounts on the Beeper Cloud
 /// bridges only.
 pub struct Entry<'a> {
     pub network: &'static NetworkSpec,
@@ -355,7 +355,7 @@ mod tests {
     }
 
     /// Desktop's `addableNetworks` and `AVt` tooltips: a network connects, or upgrades when the plan caps it on the
-    /// network or in total, and is gray when its bridge takes no other account or beeper-rs adds none on it.
+    /// network or in total, and is gray when its bridge takes no other account or Rusty-Beeper adds none on it.
     #[test]
     fn tiles_follow_the_plan_like_desktop() {
         let app = planned("network-plan");
@@ -434,6 +434,25 @@ mod tests {
         assert_eq!(app.add_accounts.len(), 1, "Telegram's Add Account window opens");
         let _ = app.update(UiMessage::Networks(Msg::Connect("signal")));
         assert_eq!((app.add_accounts.len(), app.active_settings_tab), (1, SettingsTab::BeeperPlus));
+    }
+
+    /// A fresh free account whose summary has not synced is offered Connect, not the upgrade, on a network without an
+    /// account: the default summary allows one account a network.
+    #[test]
+    fn a_fresh_free_account_connects_like_desktop() {
+        let mut app = crate::fuzz::demo_app("fresh-free");
+        app.store.write().config.demo = false;
+        app.store.write().bridge_accounts.clear();
+        app.store.write().features.summary = serde_json::Value::Null;
+        let st = app.store.read();
+        let all = entries(&st);
+        let e = all.iter().find(|e| e.network.bridge_id == "whatsapp").expect("whatsapp");
+        let (blocked, connect) = (e.blocked(), e.connect);
+        drop(st);
+        assert!(!blocked, "a fresh free account is not blocked");
+        assert_eq!(connect, Some("whatsapp"), "a fresh free account connects WhatsApp");
+        let _ = app.update(UiMessage::Networks(Msg::Connect("whatsapp")));
+        assert_eq!(app.add_accounts.len(), 1, "Connect opens the Add Account window");
     }
 
     /// Desktop's `DVt` with a search: the rows of the matching networks with their active accounts and Connect,

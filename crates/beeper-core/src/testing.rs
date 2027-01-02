@@ -37,6 +37,13 @@ pub fn demo_store(name: &str) -> SharedStore {
     StoreLock::shared(BeeperStore::from_config(demo_config(name)))
 }
 
+/// Serializes the tests that set `BEEPER_SECRET_PASSPHRASE`, so one test's cleanup cannot race another's read.
+/// Tests in every module that touch the variable share this one lock.
+pub fn secret_env_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 /// How long a stub client may take to set up its key backup or to sync once, before the test fails.
 const STUB_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 

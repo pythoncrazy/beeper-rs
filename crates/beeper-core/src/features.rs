@@ -11,11 +11,14 @@ pub const SUMMARY: &str = "com.beeper.bridge_account_summary";
 /// Desktop's `MESSAGE_REQUESTS_FOLDER_AVAILABLE`: without it, only the Matrix account's chats are message requests.
 pub const REQUESTS: &str = "message-requests-folder-available";
 
-/// Desktop's default `BRIDGE_ACCOUNT_SUMMARY` (`Bi`).
+/// Desktop's default `BRIDGE_ACCOUNT_SUMMARY` (`Bi`), used until the account data carries its own. It allows one
+/// account on each network and ten in total, the free plan's limits, so a fresh account is offered Connect and not the
+/// upgrade.
 static DEFAULT_SUMMARY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    let networks = crate::config::NETWORK_SPECS[1..].iter().map(|n| (network_key(n).to_string(), 1.into()));
     serde_json::json!({
         "current": { "num_accounts": 0, "num_accounts_against_limit": 0, "bridges": {} },
-        "max": { "num_accounts_against_limit": 10, "bridges": {} },
+        "max": { "num_accounts_against_limit": 10, "bridges": Value::Object(networks.collect()) },
     })
 });
 
@@ -367,8 +370,8 @@ mod tests {
     fn account_limits_follow_the_summary_like_desktop() {
         let network = |id| crate::config::find_network(id).expect("a known network");
         let mut f = Flags::default();
-        assert_eq!(f.accounts_remaining(), 10, "Desktop's default summary allows ten accounts");
-        assert!(f.plan_capped(network("signal")), "the default free plan has no network limits");
+        assert_eq!(f.accounts_remaining(), 10, "the default summary allows ten accounts");
+        assert!(!f.plan_capped(network("signal")), "the default allows one account a network");
         f.subscribed = true;
         assert!(!f.plan_capped(network("signal")), "a paid plan without a network limit has none");
         f.subscribed = false;

@@ -1,8 +1,8 @@
 use crate::config::{
     assert_not_original_beeper_dir, millis_from_rfc3339, now_rfc3339_millis, now_unix_millis, now_unix_secs, rfc3339_from_millis,
-    CentralConfig, DEFAULT_DEVICE_ID, DEFAULT_HOMESERVER, DEFAULT_RECOVERY_CODE, DEFAULT_TOKEN, DEFAULT_USER_ID, SEED_JSON,
-    WS_CHANNEL_CAPACITY,
+    CentralConfig, DEFAULT_DEVICE_ID, DEFAULT_HOMESERVER, DEFAULT_RECOVERY_CODE, DEFAULT_USER_ID, SEED_JSON, WS_CHANNEL_CAPACITY,
 };
+use crate::demo::{new_access_token, DEMO_MARKER, LEGACY_DEMO_TOKEN};
 use crate::matrix::{MediaInfo, Mention, Outgoing, ThreadSend};
 use crate::models::*;
 use crate::Error;
@@ -279,7 +279,7 @@ fn widen_sort_keys() -> String {
 
 fn demo_state() -> BeeperStateRecord {
     BeeperStateRecord {
-        access_token: DEFAULT_TOKEN.to_string(),
+        access_token: new_access_token(),
         device_id: DEFAULT_DEVICE_ID.to_string(),
         user_id: DEFAULT_USER_ID.to_string(),
         homeserver: DEFAULT_HOMESERVER.to_string(),
@@ -567,6 +567,9 @@ pub struct BeeperStore {
     pub setup: Option<Setup>,
     db: Mutex<Connection>,
     pub beeper_state: BeeperStateRecord,
+    /// The passphrase source of the at-rest secrets, computed once from the environment variable or the OS
+    /// keyring, so a token seals and opens under the same passphrase across the writes of this store.
+    secret: std::sync::OnceLock<crate::secret_store::SecretStore>,
     /// Desktop's `AppStateTracker`: the last trusted device verification.
     pub verification: Option<AppVerification>,
     pub bridge_accounts: Vec<BridgeAccountInfo>,
@@ -627,6 +630,8 @@ pub struct BeeperStore {
     pub connect_tx: broadcast::Sender<(String, Option<crate::connect::Outcome>)>,
     pub settings: BeeperSettings,
     pub ws_tx: broadcast::Sender<WsEvent>,
+    /// An incoming call the sync loop has accepted: the UI starts the call's audio when it hears this.
+    pub call_tx: broadcast::Sender<()>,
     pub focus_tx: broadcast::Sender<Option<String>>,
     /// The arguments of each later launch, which hands them to this instance.
     pub launch_tx: broadcast::Sender<Vec<String>>,
@@ -720,6 +725,16 @@ pub struct BeeperStore {
     next_seq: i64,
 }
 
+impl Drop for BeeperStore {
+    fn drop(&mut self) {
+        // Truncate the WAL before the last connection closes, so deleted secrets are not left in a sidecar that
+        // outlives this process. A failed checkpoint cannot prevent the process from exiting.
+        if let Ok(db) = self.db.lock() {
+            let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+}
+
 impl BeeperStore {
     pub fn from_config(config: CentralConfig) -> Self {
         let mut store = Self::open(config);
@@ -731,6 +746,8 @@ impl BeeperStore {
     /// settings are complete.
     pub fn open(mut config: CentralConfig) -> Self {
         assert_not_original_beeper_dir(&config.data_dir);
+        crate::security::create_dir(&config.data_dir).expect("create the beeper-rs data dir");
+        crate::security::create_dir(&config.assets_dir).expect("create isolated media dir");
         let logged_out = config.data_dir.join(LOGGED_OUT);
         if logged_out.exists() {
             let gone = |r: std::io::Result<()>| {
@@ -746,13 +763,13 @@ impl BeeperStore {
             }
             std::fs::remove_file(logged_out).expect("remove the logout marker");
         }
-        std::fs::create_dir_all(&config.data_dir).expect("create the beeper-rs data dir");
-        std::fs::create_dir_all(&config.assets_dir).expect("create isolated media dir");
+        crate::security::protect_file(&config.db_path).expect("protect the existing database");
         let conn = Connection::open(&config.db_path).expect("open beeper-rs.db");
+        crate::security::protect_file(&config.db_path).expect("protect the database");
         let sqlite = rusqlite::version_number();
         assert!(
             sqlite >= 3_038_000,
-            "beeper-rs needs SQLite 3.38 or later for STRICT tables and JSON; this system has {}",
+            "Rusty-Beeper needs SQLite 3.38 or later for STRICT tables and JSON; this system has {}",
             rusqlite::version()
         );
         conn.execute_batch(
@@ -760,9 +777,11 @@ impl BeeperStore {
              PRAGMA synchronous=NORMAL;
              PRAGMA temp_store=MEMORY;
              PRAGMA mmap_size=268435456;
-             PRAGMA cache_size=-16000;",
+             PRAGMA cache_size=-16000;
+             PRAGMA secure_delete=ON;",
         )
         .expect("configure SQLite");
+        crate::security::protect_sqlite_files(&config.db_path).expect("protect SQLite files");
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).expect("read schema version");
         match version {
             0 => conn
@@ -773,7 +792,7 @@ impl BeeperStore {
                     time_schema(),
                     start_schema()
                 ))
-                .expect("create beeper-rs schema"),
+                .expect("create the Rusty-Beeper schema"),
             1..SCHEMA_VERSION => {
                 let steps = [
                     "UPDATE assets SET json = json_set(json_remove(json, '$.local_file_path'), '$.disk_name',
@@ -797,18 +816,25 @@ impl BeeperStore {
                 ];
                 for (from, sql) in (version..).zip(&steps[version as usize - 1..]) {
                     conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", from + 1))
-                        .unwrap_or_else(|e| panic!("migrate beeper-rs schema {from} to {}: {e}", from + 1));
+                        .unwrap_or_else(|e| panic!("migrate the Rusty-Beeper schema {from} to {}: {e}", from + 1));
                 }
             }
             SCHEMA_VERSION => {}
             other => {
-                panic!("{} has schema version {other}, and this beeper-rs build reads version {SCHEMA_VERSION}", config.db_path.display())
+                panic!("{} has schema version {other}, and this Rusty-Beeper build reads version {SCHEMA_VERSION}", config.db_path.display())
             }
         }
         let stored_token = "SELECT value ->> '$.access_token' FROM kv WHERE key = ?1";
         let token: Option<String> = conn.query_row(stored_token, [KEY_STATE], |r| r.get(0)).optional().expect("read the stored token");
-        // A data folder from `--demo` holds the demo account, which must never reach the network.
-        config.demo |= token.as_deref() == Some(DEFAULT_TOKEN);
+        // A marker file keeps a demo profile isolated even after its random token changes. The old fixed token is
+        // only a migration sentinel for data folders made before this isolation.
+        let marker = config.data_dir.join(DEMO_MARKER);
+        if config.demo || marker.exists() || token.as_deref() == Some(LEGACY_DEMO_TOKEN) {
+            config.demo = true;
+            if !marker.exists() {
+                crate::security::write_file(&marker, b"").expect("write the demo marker");
+            }
+        }
         let beeper_state = if config.demo { demo_state() } else { BeeperStateRecord::default() };
         let features = if config.demo { crate::features::Flags::free_plan() } else { crate::features::Flags::default() };
         let mut store = crate::with_defaults!(Self {
@@ -821,6 +847,7 @@ impl BeeperStore {
             },
             connect_tx: broadcast::channel(WS_CHANNEL_CAPACITY).0,
             ws_tx: broadcast::channel(WS_CHANNEL_CAPACITY).0,
+            call_tx: broadcast::channel(WS_CHANNEL_CAPACITY).0,
             focus_tx: broadcast::channel(WS_CHANNEL_CAPACITY).0,
             launch_tx: broadcast::channel(WS_CHANNEL_CAPACITY).0,
             api_on: tokio::sync::watch::channel(false).0,
@@ -839,8 +866,9 @@ impl BeeperStore {
             matrix_error, sync_failing, session_ended, syncing, sas_confirm, pending_recovery_key, ui_auth_token,
             outbox, sending, bookmarks_room, bookmarks_failed, bookmarks, bookmarked, reminders_room, message_reminders,
             reminder_events, removals, outbox_ready, sync_tx, sent_flags, syncs, sent, typing, typing_updates, recent_emoji, scheduled,
-            synced_prefs, skin_tone, muted_rooms, room_reads, account_data_key, requests_viewed, whoami, drafts, sender_memo);
+            synced_prefs, skin_tone, muted_rooms, room_reads, account_data_key, requests_viewed, whoami, drafts, sender_memo, secret);
         store.load_from_sqlite();
+        store.migrate_sealed_token();
         store
     }
 
@@ -894,12 +922,85 @@ impl BeeperStore {
     }
 
     pub fn persist_state_to_sqlite(&self) {
-        self.put_json(KEY_STATE, &self.beeper_state);
+        self.put_kv(KEY_STATE, &self.state_json());
         self.put_json(KEY_BRIDGES, &self.bridge_accounts);
         self.put_json(KEY_SETTINGS, &self.settings);
         self.put_json(KEY_PIN_RANK, &self.pin_rank);
         self.put_json(KEY_RECENT_CHATS, &self.recent_chat_ids);
         self.put_json(KEY_CONTACTS, &self.contacts);
+    }
+
+    /// The secret store for sealing the access token at rest, or `None` when encryption is off or no passphrase
+    /// source is available. The passphrase comes from the environment variable or the OS keyring, computed once and
+    /// cached, so a token seals and opens under the same passphrase across the writes of this store.
+    fn secret_store(&self) -> Option<crate::secret_store::SecretStore> {
+        if !self.config.encrypt_secrets {
+            return None;
+        }
+        if let Some(secret) = self.secret.get() {
+            return Some(secret.clone());
+        }
+        let secret = crate::secret_store::SecretStore::open(&crate::keyring::OsKeyring::new(self.config.data_dir.clone()))?;
+        let _ = self.secret.set(secret.clone());
+        Some(secret)
+    }
+
+    /// The state JSON for the `kv` table, with the access token sealed when encryption is on. With encryption off,
+    /// this is the plain serialization of the state, exactly what `put_json` wrote before.
+    fn state_json(&self) -> String {
+        let Some(secret) = self.secret_store() else {
+            return serde_json::to_string(&self.beeper_state).expect("the state as JSON");
+        };
+        let mut value = serde_json::to_value(&self.beeper_state).expect("the state as JSON");
+        if let Some(token) = value.get("access_token").and_then(|t| t.as_str()) {
+            if !token.is_empty() && !token.starts_with(crate::secret_store::SEALED_PREFIX) {
+                value["access_token"] = serde_json::Value::String(secret.seal_token(token));
+            }
+        }
+        serde_json::to_string(&value).expect("the state as a JSON string")
+    }
+
+    /// The stored state record, with the access token opened when it is sealed. A plaintext token from an earlier
+    /// run is returned unchanged.
+    fn state_record(&self, json: &str) -> BeeperStateRecord {
+        let Some(secret) = self.secret_store() else {
+            return serde_json::from_str(json).expect("parse the stored state");
+        };
+        let mut value: serde_json::Value = serde_json::from_str(json).expect("parse the stored state");
+        if let Some(token) = value.get("access_token").and_then(|t| t.as_str()) {
+            if token.starts_with(crate::secret_store::SEALED_PREFIX) {
+                match secret.open_token(token) {
+                    Ok(plain) => value["access_token"] = serde_json::Value::String(plain),
+                    Err(e) => panic!("open the stored access token: {e}"),
+                }
+            }
+        }
+        serde_json::from_value(value).expect("parse the stored state")
+    }
+
+    /// Seal the stored access token when encryption is on and the stored token is still plaintext, so a profile
+    /// signed in before opting in does not keep its token in plaintext until the next state write.
+    fn migrate_sealed_token(&mut self) {
+        if !self.config.encrypt_secrets {
+            return;
+        }
+        let Some(secret) = self.secret_store() else {
+            return;
+        };
+        let Some(json) = self.kv(KEY_STATE) else {
+            return;
+        };
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&json) else {
+            return;
+        };
+        let Some(token) = value.get("access_token").and_then(|t| t.as_str()) else {
+            return;
+        };
+        if token.is_empty() || token.starts_with(crate::secret_store::SEALED_PREFIX) {
+            return;
+        }
+        value["access_token"] = serde_json::Value::String(secret.seal_token(token));
+        self.put_kv(KEY_STATE, &serde_json::to_string(&value).expect("the sealed state as JSON"));
     }
 
     fn persist_seq(&self) {
@@ -1295,8 +1396,8 @@ impl BeeperStore {
             "imported" => Setup::Imported,
             other => panic!("unknown setup value {other} in {}", self.config.db_path.display()),
         });
-        if let Some(state) = self.kv_json(KEY_STATE) {
-            self.beeper_state = state;
+        if let Some(json) = self.kv(KEY_STATE) {
+            self.beeper_state = self.state_record(&json);
         }
         self.connect = crate::connect::Connect::load(self.kv(crate::connect::KEY_TOKENS), self.kv(crate::connect::KEY_CLIENTS));
         if let Some(scheduled) = self.kv_json(KEY_SCHEDULED) {
@@ -1333,6 +1434,30 @@ impl BeeperStore {
             let asset: StoredAsset = serde_json::from_str(&a).expect("parse stored asset");
             self.assets_by_mxc.insert(asset.mxc_url.clone(), asset.upload_id.clone());
             self.assets.insert(asset.upload_id.clone(), asset);
+        }
+        self.remove_orphan_assets();
+    }
+
+    /// Removes media files whose `assets` row is gone. The media folder belongs to this store only, so an unknown
+    /// regular file is an orphan from a failed delete or an interrupted upload.
+    fn remove_orphan_assets(&self) {
+        let known: HashSet<&str> = self.assets.values().map(|a| a.disk_name.as_str()).collect();
+        let entries = match std::fs::read_dir(&self.config.assets_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => panic!("read the media dir {}: {e}", self.config.assets_dir.display()),
+        };
+        for entry in entries {
+            let entry = entry.expect("read a media entry");
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && entry.file_name().to_string_lossy() != "."
+                && !known.contains(entry.file_name().to_string_lossy().as_ref())
+            {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    panic!("remove the orphan media file {}: {e}", path.display());
+                }
+            }
         }
     }
 
@@ -3772,7 +3897,7 @@ impl BeeperStore {
         let upload_id = self.next_id("upl");
         let safe_name: String = file_name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
         let disk_name = format!("{upload_id}_{safe_name}");
-        std::fs::write(self.config.assets_dir.join(&disk_name), bytes).expect("write uploaded asset to disk");
+        crate::security::write_file(&self.config.assets_dir.join(&disk_name), bytes).expect("write uploaded asset to disk");
         // Desktop's `extractMediaDimensions` reads the size of an image.
         let size = imagesize::blob_size(bytes).ok().filter(|_| mime_type.starts_with("image/"));
         let dim = |n: usize| u32::try_from(n).ok();
@@ -4230,6 +4355,68 @@ mod tests {
         assert_eq!([s.master_key, s.self_signing_key, s.user_signing_key, s.megolm_backup_key], [true, false, true, false]);
     }
 
+    /// Serializes the tests that set `BEEPER_SECRET_PASSPHRASE`, so one test's cleanup cannot race another's read.
+    fn sealed_env_lock() -> &'static std::sync::Mutex<()> {
+        crate::testing::secret_env_lock()
+    }
+
+    #[test]
+    fn the_access_token_is_sealed_on_write_and_opened_on_read() {
+        let _guard = sealed_env_lock().lock().unwrap();
+        std::env::set_var("BEEPER_SECRET_PASSPHRASE", "test-passphrase");
+        let mut config = crate::config::CentralConfig::new(crate::testing::temp_dir("sealed-token"), "127.0.0.1".into(), 23392, None);
+        config.encrypt_secrets = true;
+        let stored_token = {
+            let mut st = super::BeeperStore::from_config(config.clone());
+            st.beeper_state.access_token = "bp_tok_seal_test".into();
+            st.persist_state_to_sqlite();
+            let value: serde_json::Value = serde_json::from_str(&st.kv(super::KEY_STATE).expect("the stored state")).unwrap();
+            value["access_token"].as_str().expect("the stored token").to_string()
+        };
+        assert!(stored_token.starts_with(crate::secret_store::SEALED_PREFIX), "the stored token is sealed");
+        assert!(!stored_token.contains("bp_tok_seal_test"), "the plaintext is not in the stored token");
+        let st = super::BeeperStore::from_config(config);
+        assert_eq!(st.beeper_state.access_token, "bp_tok_seal_test", "the in-memory token is opened");
+        std::env::remove_var("BEEPER_SECRET_PASSPHRASE");
+    }
+
+    #[test]
+    fn a_plaintext_token_is_sealed_on_open_when_encryption_is_on() {
+        let _guard = sealed_env_lock().lock().unwrap();
+        let dir = crate::testing::temp_dir("sealed-migrate");
+        {
+            let mut off = crate::config::CentralConfig::new(dir.clone(), "127.0.0.1".into(), 23392, None);
+            off.encrypt_secrets = false;
+            let mut st = super::BeeperStore::from_config(off);
+            st.beeper_state.access_token = "bp_tok_plaintext".into();
+            st.persist_state_to_sqlite();
+        }
+        std::env::set_var("BEEPER_SECRET_PASSPHRASE", "test-passphrase");
+        let mut on = crate::config::CentralConfig::new(dir, "127.0.0.1".into(), 23392, None);
+        on.encrypt_secrets = true;
+        let st = super::BeeperStore::from_config(on);
+        assert_eq!(st.beeper_state.access_token, "bp_tok_plaintext", "the in-memory token is opened");
+        let value: serde_json::Value = serde_json::from_str(&st.kv(super::KEY_STATE).unwrap()).unwrap();
+        let token = value["access_token"].as_str().unwrap();
+        assert!(token.starts_with(crate::secret_store::SEALED_PREFIX), "the migration sealed the stored token");
+        std::env::remove_var("BEEPER_SECRET_PASSPHRASE");
+    }
+
+    #[test]
+    fn a_plaintext_token_stays_plaintext_when_encryption_is_off() {
+        let _guard = sealed_env_lock().lock().unwrap();
+        std::env::remove_var("BEEPER_SECRET_PASSPHRASE");
+        let mut config = crate::config::CentralConfig::new(crate::testing::temp_dir("sealed-off"), "127.0.0.1".into(), 23392, None);
+        config.encrypt_secrets = false;
+        let mut st = super::BeeperStore::from_config(config.clone());
+        st.beeper_state.access_token = "bp_tok_plain".into();
+        st.persist_state_to_sqlite();
+        let value: serde_json::Value = serde_json::from_str(&st.kv(super::KEY_STATE).unwrap()).unwrap();
+        assert_eq!(value["access_token"].as_str(), Some("bp_tok_plain"), "the token stays plaintext with encryption off");
+        let reopened = super::BeeperStore::from_config(config);
+        assert_eq!(reopened.beeper_state.access_token, "bp_tok_plain");
+    }
+
     #[test]
     fn a_removed_chat_leaves_the_other_chats_intact() {
         let config = crate::testing::demo_config("remove-chat");
@@ -4267,6 +4454,56 @@ mod tests {
         drop(super::BeeperStore::from_config(crate::config::CentralConfig { demo: true, ..config.clone() }));
         let st = super::BeeperStore::from_config(config);
         assert!(st.config.demo && st.signed_in(), "the demo account does not start the Matrix sync");
+    }
+
+    #[test]
+    fn a_demo_folder_has_a_marker_and_a_random_token() {
+        let config = crate::testing::demo_config("demo-marker");
+        let st = super::BeeperStore::from_config(config.clone());
+        assert!(config.data_dir.join(crate::demo::DEMO_MARKER).is_file(), "the demo marker is written");
+        assert_ne!(st.beeper_state.access_token, crate::demo::LEGACY_DEMO_TOKEN, "the demo token is not a known constant");
+        let token = st.beeper_state.access_token.clone();
+        drop(st);
+        let reopened = super::BeeperStore::from_config(crate::config::CentralConfig { demo: false, ..config });
+        assert!(reopened.config.demo, "the marker keeps the folder a demo");
+        assert_eq!(reopened.beeper_state.access_token, token, "reopening does not rotate the stored token");
+    }
+
+    #[test]
+    fn secure_delete_is_on_for_the_store() {
+        let config = crate::testing::demo_config("secure-delete");
+        let st = super::BeeperStore::from_config(config);
+        let enabled: i64 = st.db.lock().unwrap().query_row("PRAGMA secure_delete", [], |r| r.get(0)).unwrap();
+        assert_eq!(enabled, 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_data_folder_and_its_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let config = crate::testing::demo_config("private-files");
+        let mut st = super::BeeperStore::from_config(config.clone());
+        let asset = st.store_uploaded_asset("secret.txt".into(), "text/plain".into(), b"secret".as_slice());
+        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&config.data_dir), 0o700);
+        assert_eq!(mode(&config.assets_dir), 0o700);
+        assert_eq!(mode(&config.db_path), 0o600);
+        assert_eq!(mode(&config.assets_dir.join(&asset.disk_name)), 0o600);
+        drop(st);
+    }
+
+    #[test]
+    fn closing_the_store_truncates_the_wal() {
+        let config = crate::testing::demo_config("wal-checkpoint");
+        let other = rusqlite::Connection::open(&config.db_path).unwrap();
+        {
+            let st = super::BeeperStore::from_config(config.clone());
+            st.exec("UPDATE kv SET value = ?1 WHERE key = ?2", &[&"changed".to_string(), &"synced".to_string()]);
+        }
+        let wal = config.db_path.with_extension("db-wal");
+        let len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+        assert!(len == 0, "the WAL is truncated or absent after the last store closes: {len}");
+        drop(other);
     }
 
     #[test]

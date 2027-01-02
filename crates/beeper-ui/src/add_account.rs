@@ -498,9 +498,14 @@ impl BeeperGuiApp {
             AddMsg::Menu => a.menu ^= true,
             AddMsg::Device(android) => a.android = android,
             AddMsg::Status(Err(e)) => eprintln!("platform status failed: {e}"),
-            // Desktop's platform name of a cloud bridge is `bridge-` and the bridge.
+            // Desktop's platform name of a cloud bridge is `bridge-` and the bridge; the live API keys it by the
+            // bridge alone. Read either, so the status shows on both.
             AddMsg::Status(Ok(v)) => {
-                let s = &v[format!("bridge-{}", a.bridge)];
+                let s = v
+                    .get(format!("bridge-{}", a.bridge))
+                    .filter(|s| !s.is_null())
+                    .or_else(|| v.get(a.bridge))
+                    .unwrap_or(&v[format!("bridge-{}", a.bridge)]);
                 if s["disabled"] == true {
                     a.remote = Remote::Disabled;
                 } else if s["confirm"] == true {

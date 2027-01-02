@@ -1,0 +1,33 @@
+app-id: io.github.emissarymd.beeper_rs
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: beeper-rs
+# The app keeps all of its data in its own sandboxed XDG folders
+# (~/.var/app/io.github.emissarymd.beeper_rs). It is never granted access to
+# the Beeper Desktop folder (~/.config/BeeperTexts), so it cannot write there.
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  # Builds the app from the source tree with the SDK's Rust toolchain. For a
+  # release build, switch this to `type: git` + `commit` (or a tarball) so the
+  # bundle is reproducible; `type: dir` is for local iteration.
+  - name: beeper-rs
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/beeper-rs /app/bin/beeper-rs
+      - install -Dm644 crates/beeper-ui/assets/beeper.svg
+        /app/share/icons/hicolor/scalable/apps/beeper-rs.svg
+      - install -Dm644 packaging/beeper-rs.desktop
+        /app/share/applications/io.github.emissarymd.beeper_rs.desktop
+    sources:
+      - type: dir
+        path: ../..

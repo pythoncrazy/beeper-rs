@@ -183,7 +183,7 @@ pub(super) fn find(method: &str, path: &str) -> Result<(&'static Route, Vec<Stri
     Ok((route, segs))
 }
 
-/// The OpenAPI document of Desktop 4.3.308. The `paths` give the operations of the routes, and the Matrix paths of
+/// The OpenAPI document of Desktop 4.3.462. The `paths` give the operations of the routes, and the Matrix paths of
 /// Desktop's `includeMatrixCompat`, which name their parameters like the Matrix spec rather than like the routes.
 static OPENAPI: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../assets/openapi.json")).expect("OpenAPI JSON"));
 

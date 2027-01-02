@@ -2,7 +2,7 @@
 //! does not read the messages that come in (`markAsRead` returns while idle). Input brings it back, which reads them.
 //!
 //! Desktop asks Electron's `powerMonitor.getSystemIdleState(300)` every minute (`Sy`), and asks again on the first
-//! mouse, key, wheel or touch event in a window while idle (`EWe`). beeper-rs counts the input that its windows get:
+//! mouse, key, wheel or touch event in a window while idle (`EWe`). Rusty-Beeper counts the input that its windows get:
 //! a chat only reads while a window of the app is focused, and the focused window gets the keys.
 
 use super::*;

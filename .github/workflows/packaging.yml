@@ -1,0 +1,59 @@
+name: Packaging
+
+# Builds the Linux packages (RPM, DEB) from the working tree with packaging/build.sh.
+# The MSI and macOS .app/.dmg formats are not built here: they need an Apple
+# Developer account (Hardened Runtime + notarization) and a Microsoft Partner
+# Center account (winget), which are not available; see packaging/README.md.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*-testing.*"
+
+permissions:
+  contents: read
+
+env:
+  RUSTC_WRAPPER: ""
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref_type == 'tag' }}
+      - name: Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev mold rpm
+      - name: Build the RPM
+        run: packaging/build.sh rpm
+        env:
+          BEEPER_RS_RELEASE_TAG: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref_type == 'tag' }}
+      - name: Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev mold
+      - name: Build the DEB
+        run: packaging/build.sh deb
+        env:
+          BEEPER_RS_RELEASE_TAG: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error

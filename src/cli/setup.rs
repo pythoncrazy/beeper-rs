@@ -2,7 +2,7 @@
 //! ready, with a token from the browser sign-in, from the session of the app on this device, or from an email
 //! sign-in.
 //!
-//! beeper-rs is both Beeper Desktop and Beeper Server, so it has nothing to install: the local session is the one in
+//! Rusty-Beeper is both Beeper Desktop and Beeper Server, so it has nothing to install: the local session is the one in
 //! the data folder of beeper-rs, and `--install` only keeps upstream's check for `--yes`.
 
 use super::commands::{cmd, readiness_with};
@@ -269,7 +269,7 @@ fn detail(readiness: &Value, t: &Target) -> Option<String> {
     })
 }
 
-/// What `setup` found of Desktop on this device (`detectDesktopSetup`). beeper-rs is always installed.
+/// What `setup` found of Desktop on this device (`detectDesktopSetup`). Rusty-Beeper is always installed.
 enum Detected {
     SessionFound(Box<Local>),
     InstalledNotRunning,
@@ -736,7 +736,7 @@ fn all_true(v: &Value) -> bool {
 fn local_readiness(s: &Value) -> Value {
     let flag = |v: &Value| v.as_bool().unwrap_or(false);
     let secrets = &s["secrets"];
-    // beeper-rs keeps the recovery key itself where Desktop keeps whether it has one.
+    // Rusty-Beeper keeps the recovery key itself where Desktop keeps whether it has one.
     let recovery = secrets["recovery_code"].as_bool().unwrap_or_else(|| truthy(&secrets["recovery_code"]));
     let e2ee = json!({
         "initialized": flag(&s["initialized"]),

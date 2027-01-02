@@ -35,6 +35,7 @@ enum Command {
     Info,
     Help,
     Version,
+    Update,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -47,18 +48,25 @@ struct Args {
     /// The domain of the Beeper cloud that `--server-env` selects.
     domain: Option<&'static str>,
     demo: bool,
+    /// Explicitly enables Remote Access metadata for a reverse proxy or tunnel. The API still binds loopback.
+    allow_remote: bool,
     /// A `beeper://` link to open, in the running instance if there is one.
     link: Option<String>,
     /// Chromium's `--ozone-platform` or `--ozone-platform-hint` of Desktop: `x11`, `wayland` or `auto`.
     ozone: Option<String>,
+    /// Installs the newer testing release over the running binary (`update` only).
+    update_apply: bool,
+    /// The releases endpoint to check (`update` only, for the tests).
+    update_api: Option<String>,
     /// The first switch that no flag knows. Chromium ignores it for the app, and oclif rejects it for a command.
     unknown: Option<String>,
 }
 
-const COMMANDS: [(&str, Command, &str); 3] = [
+const COMMANDS: [(&str, Command, &str); 4] = [
     ("help", Command::Help, "Show this help"),
     ("info", Command::Info, "Print /v1/info from the server at --host and --port"),
     ("serve", Command::Serve, "Run only the Desktop API server (the app runs it only when Enable Desktop API is on)"),
+    ("update", Command::Update, "Check the fork's releases for a newer testing release; --apply installs it"),
 ];
 
 type Set = fn(&mut Args, &str) -> Result<(), String>;
@@ -67,11 +75,12 @@ type Set = fn(&mut Args, &str) -> Result<(), String>;
 /// help. Desktop's launchers give a value as `--name=value`, and people give it as `--name value`. Both are valid.
 #[rustfmt::skip]
 #[expect(clippy::unit_arg, reason = "a setter assigns the field in its `Ok`")]
-const FLAGS: [(&[&str], bool, &str, Set); 9] = [
+const FLAGS: [(&[&str], bool, &str, Set); 12] = [
     (&["-h", "--help"], false, "Show this help", |a, _| Ok(a.command = Command::Help)),
     (&["-V", "--version"], false, "Show the version", |a, _| Ok(a.command = Command::Version)),
     (&["--data-dir"], true, "Data folder (default: beeper-rs[-<profile>] in the config folder)", |a, v| Ok(a.data_dir = Some(v.into()))),
     (&["--demo"], false, "Start with demo chats instead of a signed-out account", |a, _| Ok(a.demo = true)),
+    (&["--allow-remote-api"], false, "Enable Remote Access metadata behind a TLS proxy or tunnel", |a, _| Ok(a.allow_remote = true)),
     (&["--headless"], false, "Same as serve", |a, _| Ok(a.command = Command::Serve)),
     (&["--host", "--pas-host", "--pas-hostname"], true, "Desktop API host (default: 127.0.0.1)", |a, v| Ok(a.host = Some(v.into()))),
     (&["--port", "--pas-port"], true, "Desktop API port (default: the first free port from 23373 to 23423)", |a, v| {
@@ -84,6 +93,8 @@ const FLAGS: [(&[&str], bool, &str, Set); 9] = [
         let domain = SERVER_ENVS.iter().find(|e| e.0 == v).map(|e| e.1);
         Ok(a.domain = Some(domain.ok_or(format!("Expected --server-env={v} to be one of: {names}"))?))
     }),
+    (&["--apply"], false, "Install the newer testing release over the running binary (update only)", |a, _| Ok(a.update_apply = true)),
+    (&["--api"], true, "The releases endpoint to check (update only)", |a, v| Ok(a.update_api = Some(v.into()))),
 ];
 
 fn flag(name: &str) -> Option<&'static (&'static [&'static str], bool, &'static str, Set)> {
@@ -316,7 +327,7 @@ fn main() {
         std::process::exit(cli::run(&argv));
     }
     // `help <command>` is the help of a client command, like oclif.
-    if let ["help", words @ ..] = argv.as_slice().iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    if let ["help", words @ ..] = argv.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         if words.first().is_some_and(|word| cli::is_cli(word)) {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).chain(["--help".into()]).collect();
             std::process::exit(cli::run(&words));
@@ -324,18 +335,19 @@ fn main() {
     }
     let env = |key: &str, flag: &str| std::env::var(key).ok().map(|v| format!("{flag}={v}"));
     let argv = [env("BEEPER_PAS_HOST", "--host"), env("BEEPER_PAS_PORT", "--port")].into_iter().flatten();
-    let Args { command, host: launch_host, port, profile, data_dir, domain, demo, link, ozone, .. } =
-        parse(argv.chain(std::env::args().skip(1))).unwrap_or_else(|(error, code)| {
-            match code {
-                127 => drop(cli::not_a_command(&error, None)),
-                _ => eprintln!("Error: {error}\nSee more help with --help\n\n{USAGE}"),
-            }
-            std::process::exit(code)
-        });
+    let Args {
+        command, host: launch_host, port, profile, data_dir, domain, demo, allow_remote, link, ozone, update_apply, update_api, ..
+    } = parse(argv.chain(std::env::args().skip(1))).unwrap_or_else(|(error, code)| {
+        match code {
+            127 => drop(cli::not_a_command(&error, None)),
+            _ => eprintln!("Error: {error}\nSee more help with --help\n\n{USAGE}"),
+        }
+        std::process::exit(code)
+    });
     match command {
         Command::Help => return println!("{}", help()),
         Command::Version => return println!("{}", version()),
-        Command::Gui | Command::Serve | Command::Info => {}
+        Command::Gui | Command::Serve | Command::Info | Command::Update => {}
     }
     // The CLI's managed targets: Beeper Server serves headless in `BEEPER_SERVER_DATA_DIR`, and Desktop reads
     // `BEEPER_PROFILE` and `BEEPER_USER_DATA_DIR`.
@@ -344,6 +356,9 @@ fn main() {
     let command = if command == Command::Gui && server_dir.is_some() { Command::Serve } else { command };
     let profile = profile.or_else(|| var("BEEPER_PROFILE"));
     let data_dir = data_dir.or_else(|| server_dir.or_else(|| var("BEEPER_USER_DATA_DIR")).map(PathBuf::from));
+    if std::env::var_os("BEEPER_ACCESS_TOKEN").is_some_and(|value| !value.is_empty()) {
+        eprintln!("Warning: BEEPER_ACCESS_TOKEN is visible to other processes; prefer a short-lived scoped token.");
+    }
     // The launcher's activation token, before `display::setup` hands it to the first window: a later launch passes it
     // on to the running app, which raises its window with it on Wayland.
     #[cfg(target_os = "linux")]
@@ -359,6 +374,10 @@ fn main() {
     let ports = port.map_or(DEFAULT_PAS_PORT..=DEFAULT_PAS_PORT + 50, |p| p..=p);
     let data_dir = data_dir.unwrap_or_else(|| {
         let dir = current_desktop_data_dir(profile.as_deref());
+        if demo {
+            let name = dir.file_name().and_then(|name| name.to_str()).expect("the config folder has a name");
+            return dir.with_file_name(format!("{name}-demo"));
+        }
         migrate_legacy_data_dir(&dir, profile.as_deref());
         dir
     });
@@ -366,6 +385,26 @@ fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build();
     // The GUI, the Desktop API and Matrix share this runtime until the process exits.
     let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(rt.expect("build tokio runtime")));
+    // The updater runs without a store, a display, or a sign-in: it reads the fork's releases, verifies the
+    // minisign signature, and replaces the binary. The demo never reaches the network, so it does not check.
+    if let Command::Update = command {
+        if demo {
+            eprintln!("Demo mode: update checks are disabled");
+            return;
+        }
+        match rt.block_on(beeper_core::update::check_and_install(update_apply, update_api.as_deref())) {
+            Ok(beeper_core::update::UpdateOutcome::UpToDate(v)) => println!("Up to date: {v} is the newest testing release."),
+            Ok(beeper_core::update::UpdateOutcome::Available(c)) => {
+                println!("Update available: {} — run `{BIN} update --apply` to install it.", c.tag)
+            }
+            Ok(beeper_core::update::UpdateOutcome::Applied(c)) => println!("Installed {} — relaunch {BIN} to run it.", c.tag),
+            Err(e) => {
+                eprintln!("Update failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if let Command::Info = command {
         let client = BeeperClient::new(format!("http://{host}:{}", ports.start()), "");
         match rt.block_on(client.call("GET", "/v1/info", None)) {
@@ -403,6 +442,7 @@ fn main() {
     let store: SharedStore = StoreLock::shared(BeeperStore::open(cfg));
     // The demo, from `--demo` or from its data folder, never reaches the network with its made-up account.
     if store.read().config.demo {
+        eprintln!("Demo access token: {}", store.read().beeper_state.access_token);
         beeper_core::net::go_offline();
     }
     if let Command::Gui = command {
@@ -414,11 +454,11 @@ fn main() {
     }
     let host = {
         let mut st = store.write();
-        st.config.remote = !st.config.launch_host && st.settings.remote_access;
-        match st.config.remote {
-            true => (st.config.host = CentralConfig::external_host(), "0.0.0.0".to_string()).1,
-            false => host,
+        st.config.remote = allow_remote && !st.config.launch_host && st.settings.remote_access;
+        if st.config.remote {
+            eprintln!("Warning: Remote Access is enabled for proxy metadata only; the API still binds loopback. Terminate TLS with a reverse proxy or tunnel.");
         }
+        host
     };
     let bind = move |store: &SharedStore| {
         let listener = bind_free(rt, &host, ports.clone()).map_err(|e| format!("bind the Desktop API to {host}: {e}"))?;
@@ -503,8 +543,11 @@ mod tests {
         assert_eq!(run(&spaced), Ok(want));
         let server = ["--headless", "--host=127.0.0.1", "--port=23471", "--data-dir=/tmp/d", "--server-env=staging"];
         assert_eq!(run(&server).map(|a| (a.port, a.domain)), Ok((Some(23471), Some("beeper-staging.com"))));
-        let desktop = run(&["--pas-hostname=localhost", "--pas-port=23472", "--demo"]).unwrap();
-        assert_eq!((desktop.host.as_deref(), desktop.port, desktop.demo), (Some("localhost"), Some(23472), true));
+        let desktop = run(&["--pas-hostname=localhost", "--pas-port=23472", "--demo", "--allow-remote-api"]).unwrap();
+        assert_eq!(
+            (desktop.host.as_deref(), desktop.port, desktop.demo, desktop.allow_remote),
+            (Some("localhost"), Some(23472), true, true)
+        );
         assert_eq!(run(&["help"]).map(|a| a.command), Ok(Command::Help));
         assert_eq!(run(&["beeper://chat/x"]).map(|a| a.link), Ok(Some("beeper://chat/x".into())));
         assert_eq!(run(&["--port=1", "--port", "2"]).map(|a| a.port), Ok(Some(2)), "the last value wins");

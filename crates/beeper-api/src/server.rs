@@ -751,14 +751,15 @@ fn body_limit(head: &HttpMessage) -> usize {
     }
 }
 
-/// The origin of a request that Desktop's CORS allows: an `http:` or `https:` origin, on all routes except
-/// `/focus` and `/deeplink`.
-fn cors_origin(head: &HttpMessage) -> Option<String> {
+/// The origin of a request that the CORS middleware allows: a loopback `http:` or `https:` origin, on all routes
+/// except `/focus` and `/deeplink`. Arbitrary web origins are never reflected.
+fn cors_origin(_cfg: &CentralConfig, head: &HttpMessage) -> Option<String> {
     let origin = head.header("origin")?;
     let blocked =
         ["/focus", "/deeplink"].iter().any(|p| head.path().strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
-    let web = url::Url::parse(origin).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
-    (web && !blocked).then(|| origin.into())
+    let loopback =
+        url::Url::parse(origin).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(auth::loopback_name));
+    (loopback && !blocked).then(|| origin.into())
 }
 
 const EXPOSE_HEADERS: (&str, &str) = ("Access-Control-Expose-Headers", "WWW-Authenticate,X-Beeper-Desktop-Version");
@@ -787,6 +788,11 @@ fn express(resp: Response, origin: Option<String>, if_none_match: Option<&str>) 
         headers.push((EXPOSE_HEADERS.0, EXPOSE_HEADERS.1.into()));
     }
     headers.push(("X-Beeper-Desktop-Version", APP_VERSION.into()));
+    headers.push(("X-Content-Type-Options", "nosniff".into()));
+    headers.push(("Referrer-Policy", "no-referrer".into()));
+    if !route.iter().any(|(k, _)| *k == "cache-control") {
+        headers.push(("Cache-Control", "no-store".into()));
+    }
     // `res.redirect` ends the response without the ETag of `res.send`.
     let sent = status != StatusCode::FOUND
         && route.iter().any(|(k, v)| *k == "content-type" && ["application/json", "text/html"].iter().any(|t| v.starts_with(t)));
@@ -828,6 +834,19 @@ fn valid_request(msg: &HttpMessage) -> bool {
     method_ok && !target.is_empty() && version_ok && (version != "HTTP/1.1" || msg.header("host").is_some())
 }
 
+/// The `Host` allowlist. A loopback server accepts loopback names or its configured hostname, and rejects the
+/// unknown names that DNS rebinding presents. A remote proxy server trusts its forwarded-host headers instead.
+fn valid_host(cfg: &CentralConfig, msg: &HttpMessage) -> bool {
+    if cfg.remote {
+        return true;
+    }
+    let Some(host) = msg.header("host") else { return !msg.start_line.ends_with(" HTTP/1.1") };
+    let host = host.trim();
+    let end = host.find(']').map_or(0, |i| i + 1);
+    let name = host[end..].find(':').map_or(host, |i| &host[..end + i]);
+    auth::loopback_name(name) || (name != "0.0.0.0" && name.eq_ignore_ascii_case(&cfg.host))
+}
+
 /// Desktop's PAS gives these paths to the API server, and ends all other requests with an empty 200.
 fn api_path(msg: &HttpMessage) -> bool {
     const ROOTS: [&str; 8] = [".well-known", "oauth", "register", "v0", "v1", "_matrix", "deeplink", "focus"];
@@ -864,7 +883,7 @@ async fn handle_connection(mut stream: TcpStream, store: SharedStore, cloud: Arc
     loop {
         let (mut origin, mut api_head) = (None, None);
         let limit = |head: &HttpMessage| {
-            origin = cors_origin(head);
+            origin = cors_origin(&config, head);
             let (start_line, headers) = (head.start_line.clone(), head.headers.clone());
             api_head = (valid_request(head) && api_path(head)).then_some(HttpMessage { start_line, headers, body: Vec::new() });
             body_limit(head)
@@ -872,7 +891,15 @@ async fn handle_connection(mut stream: TcpStream, store: SharedStore, cloud: Arc
         let Ok(read) = tokio::time::timeout(KEEP_ALIVE, read_message(&mut stream, &mut buf, limit)).await else {
             return;
         };
-        let read = read.and_then(|msg| if valid_request(&msg) { Ok(msg) } else { Err(Some(StatusCode::BAD_REQUEST)) });
+        let read = read.and_then(|msg| {
+            if !valid_request(&msg) {
+                Err(Some(StatusCode::BAD_REQUEST))
+            } else if !valid_host(&config, &msg) {
+                Err(Some(StatusCode::FORBIDDEN))
+            } else {
+                Ok(msg)
+            }
+        });
         let mut msg = match read {
             Ok(msg) => msg,
             Err(None) => return,
@@ -1115,7 +1142,7 @@ fn e2ee_setup(store: &SharedStore, method: &str, path: &[&str], r: &Req) -> Repl
             ok(&json!({ "recoveryKey": key, "session": store.read().app_state() }))
         }
         ("POST", ["verification", "recovery-key", "reset", "confirm"]) => {
-            // Desktop uploads the new keys at the confirmation. beeper-rs uploads them at the reset, so the account
+            // Desktop uploads the new keys at the confirmation. Rusty-Beeper uploads them at the reset, so the account
             // can be ready while its new key waits for the confirmation.
             if store.read().pending_recovery_key.is_none() {
                 not_ready()?;
@@ -1740,7 +1767,7 @@ fn chats(st: &mut BeeperStore, method: &str, path: &[&str], r: &Req) -> Reply {
     }
 }
 
-/// beeper-rs's `mode: "merge"` of `POST /v1/chats`, which Desktop does not have: a merged chat of the chats.
+/// Rusty-Beeper's `mode: "merge"` of `POST /v1/chats`, which Desktop does not have: a merged chat of the chats.
 fn merge_chats(st: &mut BeeperStore, r: &Req) -> Reply {
     let merge = &r.body["merge"];
     let chat_ids: Vec<String> = serde_json::from_value(merge["chatIDs"].clone()).map_err(|_| bad("merge.chatIDs is required"))?;

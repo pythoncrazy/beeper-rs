@@ -1,0 +1,9 @@
+{
+  "desktop_version": "4.3.462",
+  "api_version": "5.0.0",
+  "base_url": "http://127.0.0.1:23373",
+  "captured_at": "2026-12-31T07:54:05+00:00",
+  "paths": 68,
+  "operations": 78,
+  "sha256": "8e0abaf06db4b39c4f29bf44d8290daa21b1de42c78c6506cd5a252bc4b91a50"
+}

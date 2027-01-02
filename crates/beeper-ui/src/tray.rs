@@ -92,8 +92,8 @@ impl Item {
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmap, String, String) {
         let title = match self.unread {
-            0 => "Beeper".to_string(),
-            n => format!("Beeper [{n}]"),
+            0 => "Rusty-Beeper".to_string(),
+            n => format!("Rusty-Beeper [{n}]"),
         };
         (String::new(), Vec::new(), title, String::new())
     }
@@ -127,10 +127,10 @@ struct Menu {
     shortcuts: [Vec<String>; 2],
 }
 
-/// Desktop's tray menu: "Minimize to Tray" while the window shows, "Show Window" while it hides, then "Quit Beeper",
+/// Desktop's tray menu: "Minimize to Tray" while the window shows, "Show Window" while it hides, then "Quit Rusty-Beeper",
 /// with the index of its hotkey in [`crate::TRAY_HOTKEYS`].
 const ENTRIES: [(i32, &str, Option<usize>, Event); 3] =
-    [(1, "Minimize to Tray", Some(0), Event::Hide), (2, "Show Window", None, Event::Show), (3, "Quit Beeper", Some(1), Event::Quit)];
+    [(1, "Minimize to Tray", Some(0), Event::Hide), (2, "Show Window", None, Event::Show), (3, "Quit Rusty-Beeper", Some(1), Event::Quit)];
 
 /// The dbusmenu shortcut of hotkey keys like "ctrl+alt+q": Chromium's names of the modifiers and the key. Like an
 /// Electron accelerator, a disabled hotkey or one of several combinations has none.
@@ -326,7 +326,7 @@ mod tests {
         let menu = Menu { tx, visible: true, revision: 1, shortcuts: keys.map(|k| shortcut(&k)) };
         let items: Vec<_> = menu.items().map(|(id, label, keys, _)| (id, label, keys.to_vec())).collect();
         assert_eq!(items[0], (1, "Minimize to Tray", vec!["Control".into(), "Shift".into(), "m".into()]));
-        assert_eq!(items[1], (3, "Quit Beeper", Vec::<String>::new()), "a disabled hotkey has no accelerator");
+        assert_eq!(items[1], (3, "Quit Rusty-Beeper", Vec::<String>::new()), "a disabled hotkey has no accelerator");
         let defaults = crate::TRAY_HOTKEYS.map(|h| shortcut(beeper_core::prefs::hotkey_default(h)));
         assert_eq!(defaults, [vec!["Control", "Alt", "q"], vec!["Control", "q"]]);
         assert!(shortcut("ctrl+e, e").is_empty(), "several combinations are no accelerator");

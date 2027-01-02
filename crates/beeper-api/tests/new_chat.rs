@@ -109,7 +109,7 @@ async fn call(port: u16, method: &str, path: &str, body: Value) -> (u16, Value) 
     // Desktop's body parser refuses a JSON body that is not an object or an array, like `null`.
     let body = if body.is_null() { String::new() } else { body.to_string() };
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer token\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer token\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();

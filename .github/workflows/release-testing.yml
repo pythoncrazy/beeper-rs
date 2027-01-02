@@ -1,0 +1,188 @@
+name: Release testing variant
+
+on:
+  push:
+    tags:
+      - "v*-testing.*"
+
+permissions:
+  contents: write
+
+env:
+  RUSTC_WRAPPER: ""
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref_type == 'tag' }}
+      - if: runner.os == 'Linux'
+        uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621
+        with:
+          mold-version: 3.0.0
+          make-default: false
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev
+      - name: Build release binary
+        run: cargo build --locked --release
+        env:
+          BEEPER_RS_RELEASE_TAG: ${{ github.ref_name }}
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          name="beeper-rs-${version}-${{ matrix.platform }}"
+          mkdir -p "dist/${name}"
+          cp target/release/beeper-rs "dist/${name}/"
+          cp CHANGELOG-TESTING.md LICENSE NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v',''
+          $name = "beeper-rs-$version-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/release/beeper-rs.exe" "dist/$name/"
+          Copy-Item CHANGELOG-TESTING.md, LICENSE, NOTICE "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+
+  build-fedora:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - name: Install Fedora build dependencies
+        run: dnf install -y --setopt=install_weak_deps=False git gcc gcc-c++ cmake mold pkgconf-pkg-config alsa-lib-devel libxkbcommon-devel wayland-devel tar gzip findutils curl ca-certificates
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Fedora release binary
+        run: cargo build --locked --release
+        env:
+          BEEPER_RS_RELEASE_TAG: ${{ github.ref_name }}
+      - name: Package (Fedora)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          name="beeper-rs-${version}-fedora-x86_64"
+          mkdir -p "dist/${name}"
+          cp target/release/beeper-rs "dist/${name}/"
+          cp CHANGELOG-TESTING.md LICENSE NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-fedora-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
+  sign:
+    needs: [build, build-fedora]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Install minisign
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL -o minisign.tar.gz "https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz"
+          tar -xzf minisign.tar.gz
+          sudo install "minisign-linux/$(uname -m)/minisign" /usr/local/bin/minisign
+      - name: Sign the release artifacts
+        shell: bash
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
+            echo "::warning::MINISIGN_SECRET_KEY is not set; the release carries SHA256SUMS only"
+            exit 0
+          fi
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > minisign.key
+          cd dist
+          shopt -s nullglob
+          for f in *.tar.gz *.zip; do
+            minisign -S -s ../minisign.key -m "$f"
+          done
+      - name: Verify the signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f packaging/beeper-rs-testing.pub ]; then
+            echo "::warning::packaging/beeper-rs-testing.pub is not in this tag; skipping signature verification"
+            exit 0
+          fi
+          cd dist
+          shopt -s nullglob
+          for sig in *.minisig; do
+            minisign -V -p ../packaging/beeper-rs-testing.pub -m "${sig%.minisig}" -x "$sig"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-signatures
+          path: dist/*.minisig
+          if-no-files-found: warn
+
+  publish:
+    needs: [build, build-fedora, sign]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Prepare checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          find . -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+          cat *.sha256 | sort -k2 > SHA256SUMS
+          rm -f *.sha256
+          ls -l
+      - name: Create or update GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          title="Beeper-RS ${version} — Testing Variant"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$title" --notes-file CHANGELOG-TESTING.md --prerelease
+          else
+            gh release create "$TAG" dist/* --title "$title" --notes-file CHANGELOG-TESTING.md --prerelease
+          fi

@@ -1,0 +1,14 @@
+Package: beeper-rs
+Version: 4.3.462
+Section: comm
+Priority: optional
+Architecture: amd64
+Maintainer: beeper-rs maintainers <maintainers@beeper-rs.invalid>
+Description: Unofficial native Rust client and server for the Beeper Desktop API
+ beeper-rs is an unofficial, independent Rust client and server that speaks the
+ Beeper Desktop API (OAuth 2.1 + PKCE, the Matrix client, and the local control
+ protocol). It is not affiliated with Beeper Inc. or Automattic Inc.
+ .
+ The package installs the GUI binary, the headless serve mode, a desktop entry,
+ and the trademark notice. Data is kept in an isolated folder and is never
+ written to the Beeper Desktop folder.

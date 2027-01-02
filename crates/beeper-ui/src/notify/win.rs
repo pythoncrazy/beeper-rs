@@ -7,14 +7,14 @@ use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager};
 
 /// The toast group of the app, which `close` removes the toasts from.
-const GROUP: &str = "beeper-rs";
+const GROUP: &str = "rusty-beeper";
 
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
 /// Windows shows the toasts of an app without a Start menu shortcut only for an app ID that the registry names, so the
-/// app registers its ID as Beeper-RS once, and uses it for the windows of the process too.
+/// app registers its ID as Rusty-Beeper once, and uses it for the windows of the process too.
 fn register() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

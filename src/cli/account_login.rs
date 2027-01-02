@@ -233,7 +233,7 @@ fn run_guided(c: &mut Ctx, path: &str, mut session: Value, guide: &Guide) -> Res
             }
             "cookies" => {
                 if guide.webview {
-                    let msg = "beeper-rs cannot open a WebView to collect cookie fields.";
+                    let msg = "Rusty-Beeper cannot open a WebView to collect cookie fields.";
                     if guide.non_interactive {
                         return Err(CliError::bug(msg));
                     }

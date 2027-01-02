@@ -4,7 +4,7 @@
 //! saves the order like a drop of the mouse.
 //!
 //! Desktop also announces the drag to screen readers ("Picked up draggable item …"); iced has no accessibility
-//! tree, so beeper-rs does not.
+//! tree, so Rusty-Beeper does not.
 
 use super::*;
 use crate::prelude::*;

@@ -1,6 +1,7 @@
 //! The timeline of a chat: the rows of its messages, a message with its bubble, quote and reactions, the message
 //! menu, and the dividers and the scroll button of the timeline.
 
+use crate::call;
 use crate::chat_list;
 use crate::composer;
 use crate::emoji::with_emoji_font;
@@ -1537,8 +1538,25 @@ impl BeeperGuiApp {
         });
         let lhs = (show_sidebar.is_some() || reminder.is_some())
             .then(|| row![].push(show_sidebar).push(reminder).spacing(1).padding(Padding::ZERO.left(8.0)));
-        let feedback =
-            st.settings.on("feedbackWidget").then(|| container(feedback).align_right(Fill).padding(Padding::ZERO.top(6.0).right(5.0)));
+        // The top right of a 1:1 chat: the voice-call button, then the Feedback button.
+        let peer = (chat.chat_type != "group")
+            .then(|| chat.participants.items.iter().find(|u| u.is_self != Some(true)))
+            .flatten()
+            .map(|u| u.id.clone());
+        let call = peer.map(|peer| -> El<'_> {
+            let icon = crate::material("call", 20.0, p.muted);
+            let btn =
+                button(icon).padding(5).style(crate::ghost(p, 6.0)).on_press(UiMessage::Call(call::Msg::Place { room: cid.into(), peer }));
+            self.tip_caps(btn.into(), tr("Voice call"), vec![], tooltip::Position::Bottom).into()
+        });
+        let feedback = st.settings.on("feedbackWidget").then_some(feedback);
+        let right = match (call, feedback) {
+            (Some(call), Some(feedback)) => Some(row![call, feedback].spacing(4).align_y(Center)),
+            (Some(call), None) => Some(row![call].align_y(Center)),
+            (None, Some(feedback)) => Some(row![feedback].align_y(Center)),
+            (None, None) => None,
+        };
+        let right = right.map(|r| container(r).align_right(Fill).padding(Padding::ZERO.top(6.0).right(5.0)));
         // Desktop's `thread-header` bar takes the pointer for its 36 px, and below it only the card does.
         let bar = mouse_area(container(Space::new()).width(Fill).height(36.0))
             .interaction(mouse::Interaction::Idle)
@@ -1561,7 +1579,7 @@ impl BeeperGuiApp {
         let overlay = match in_chat {
             true if selecting => stack![fade],
             true if chat.is_request == Some(true) => stack![fade, self.view_info_toggle(&st)],
-            true => stack![fade, header].push(feedback).push(lhs),
+            true => stack![fade, header].push(right).push(lhs),
             false => stack![fade],
         };
         let verify = (in_chat && st.matrix.is_some() && !st.beeper_state.verified).then(|| {
@@ -3743,13 +3761,42 @@ impl BeeperGuiApp {
         self.settle()
     }
 
+    /// The pixels of the local echo of an image the homeserver has not answered yet: its frames are in the media
+    /// cache under its `pasted:` URL, not on the homeserver, so a copy reads them from there. `None` when the
+    /// cache holds no loaded frames for the URL.
+    fn cached_image_pixels(&self, url: &str) -> Option<(usize, usize, Vec<u8>)> {
+        let frames = self.media.get(url)?.as_ref()?.as_ref().ok()?;
+        match &frames.first()?.0 {
+            image::Handle::Rgba { width, height, pixels, .. } => Some((*width as usize, *height as usize, pixels.to_vec())),
+            image::Handle::Bytes(_, bytes) => {
+                let img = ::image::load_from_memory(bytes).ok()?.into_rgba8();
+                Some((img.width() as usize, img.height() as usize, img.into_raw()))
+            }
+            image::Handle::Path(_, path) => {
+                let img = ::image::open(path).ok()?.into_rgba8();
+                Some((img.width() as usize, img.height() as usize, img.into_raw()))
+            }
+        }
+    }
+
     /// Copying images and downloading the attachments of messages.
     fn message_files(&mut self, msg: Msg) -> Task<UiMessage> {
         match msg {
             Msg::CopyImage(mid, ai) => {
+                let url = {
+                    let st = self.store.read();
+                    stored(&st, &mid).attachments[ai].src_url.clone().expect("an image has a source")
+                };
+                // The local echo of an image the homeserver has not answered yet: its pixels are in the media
+                // cache under its `pasted:` URL, not on the homeserver, so the copy reads them from there.
+                if url.starts_with("pasted:") {
+                    if let Some(px) = self.cached_image_pixels(&url) {
+                        return Task::perform(async move { Ok::<(usize, usize, Vec<u8>), String>(px) }, |r| {
+                            UiMessage::Message(Msg::ImageFetched(r))
+                        });
+                    }
+                }
                 let st = self.store.read();
-                let a = &stored(&st, &mid).attachments[ai];
-                let url = a.src_url.clone().expect("an image has a source");
                 let fetch = beeper_core::matrix::media(st.matrix.clone(), url);
                 let decode = async move {
                     let bytes = fetch.await?;
@@ -4826,11 +4873,17 @@ pub(crate) mod tests {
     fn a_date_near_the_next_day_floats_pushed_up_like_desktop() {
         let mut app = crate::fuzz::demo_app("date-pushed");
         let _ = app.update(UiMessage::SelectChat("!note_self:beeper.com".into()));
+        // The date pill of the day of the note chat's last message, whose label depends on today's year, so the test reads
+        // the timestamp from the store rather than a frozen weekday string.
+        let pill_label = {
+            let st = app.store.read();
+            day_label(st.timeline(crate::NOTE_CHAT_ID).last().expect("the note chat has a message").timestamp.as_str())
+        };
         // The rows of the timeline with a pixel other than the background where the dates are, after a first frame.
         let inked = |app: &mut BeeperGuiApp, h: f32| {
             app.pane.size = Size::new(900.0, h);
             let mut sim = iced_test::Simulator::with_size(Default::default(), app.pane.size, app.view_conversation());
-            let pill = sim.find("Wed, Oct 14").expect("the date").bounds();
+            let pill = sim.find(pill_label.as_str()).expect("the date").bounds();
             let _ = sim.simulate([iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now()))]);
             drop(sim);
             let shot = pixels(&mut iced_test::Simulator::with_size(Default::default(), app.pane.size, app.view_conversation()));
@@ -5987,6 +6040,29 @@ pub(crate) mod tests {
         assert!(copies_image(&app) && !has(&app, "Copy Image"), "Copy copies the one image");
         let _ = app.update(UiMessage::Message(Msg::OpenMenu(mid.clone())));
         assert!(copies_image(&app) && has(&app, "Copy with Timestamp"), "also without the image's right click");
+    }
+
+    /// A local echo of an image keeps its frames in the media cache under its `pasted:` URL until the homeserver
+    /// answers, so a copy of it reads the pixels from there, decoded like the display does.
+    #[test]
+    fn copy_image_of_a_local_echo_reads_the_media_cache() {
+        let mut app = crate::fuzz::demo_app("copy-echo");
+        let px = [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
+        app.media.insert(
+            "pasted:img_echo".into(),
+            Some(Ok(crate::Frames::from([(image::Handle::from_rgba(2, 2, px.to_vec()), 0)]))),
+        );
+        assert_eq!(app.cached_image_pixels("pasted:img_echo"), Some((2, 2, px.to_vec())));
+        let mut png = std::io::Cursor::new(Vec::new());
+        ::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_pixel(2, 2, ::image::Rgba([0, 128, 255, 255])))
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .expect("a PNG");
+        app.media.insert("pasted:img_png".into(), Some(Ok(crate::Frames::from([(image::Handle::from_bytes(png.into_inner()), 0)]))));
+        assert_eq!(
+            app.cached_image_pixels("pasted:img_png"),
+            Some((2, 2, vec![0u8, 128, 255, 255, 0, 128, 255, 255, 0, 128, 255, 255, 0, 128, 255, 255]))
+        );
+        assert_eq!(app.cached_image_pixels("pasted:img_missing"), None);
     }
 
     /// Desktop's `AttachmentFileRow` states: an image that the bridge loads only when the user asks shows as an

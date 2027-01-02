@@ -428,14 +428,30 @@ pub async fn transcribe(
     }
 }
 
-/// Beeper Desktop's KLIPY API key, masked so that it is not plain text in the repository (see NOTICE).
+/// Beeper Desktop's KLIPY API key, masked so that it is not plain text in the repository (see NOTICE). It is
+/// compiled in only with the `klipy` feature, which is on by default, so a `--no-default-features` build carries no
+/// third-party key.
+#[cfg(feature = "klipy")]
 const KLIPY_KEY: [u8; 64] = [
     5, 93, 45, 61, 22, 55, 85, 26, 60, 48, 2, 36, 6, 21, 1, 64, 71, 6, 35, 6, 22, 21, 85, 70, 116, 74, 27, 54, 17, 38, 69, 38, 51, 94, 4,
     42, 26, 7, 35, 36, 48, 64, 97, 5, 67, 81, 93, 9, 36, 50, 2, 64, 21, 20, 83, 55, 80, 70, 92, 40, 104, 20, 71, 9,
 ];
 
-fn klipy_key() -> String {
-    KLIPY_KEY.iter().zip(b"beeper-rs".iter().cycle()).map(|(k, m)| char::from(k ^ m)).collect()
+/// The KLIPY key, or `None` in a build without the `klipy` feature, which carries no third-party key.
+#[cfg(feature = "klipy")]
+fn klipy_key() -> Option<String> {
+    Some(KLIPY_KEY.iter().zip(b"beeper-rs".iter().cycle()).map(|(k, m)| char::from(k ^ m)).collect())
+}
+
+/// The KLIPY key, or `None` in a build without the `klipy` feature, which carries no third-party key.
+#[cfg(not(feature = "klipy"))]
+fn klipy_key() -> Option<String> {
+    None
+}
+
+/// Whether this build carries the KLIPY key, so the GIF picker can search.
+pub fn klipy_available() -> bool {
+    klipy_key().is_some()
 }
 
 /// KLIPY's API, which Desktop's GIF picker asks.
@@ -447,7 +463,9 @@ pub const FAILED_TO_FETCH: &str = "Failed to fetch";
 /// One page of KLIPY's featured GIFs, or of a search at `api`, from the position `pos`, and the position of the next
 /// page, which is empty after the last page.
 pub async fn klipy_gifs(api: String, query: String, pos: String) -> Result<(Vec<KlipyGif>, String), String> {
-    let key = klipy_key();
+    let Some(key) = klipy_key() else {
+        return Err("GIF search is not available in this build.".into());
+    };
     let q = query.trim();
     let url = match q.is_empty() {
         true => format!(
@@ -714,6 +732,7 @@ mod tests {
     }
 
     /// Desktop's `fetch` of KLIPY fails with Chromium's "Failed to fetch" when KLIPY cannot be reached.
+    #[cfg(feature = "klipy")]
     #[tokio::test]
     async fn klipy_unreachable_fails_to_fetch_like_desktop() {
         // A bound socket that does not listen refuses connections, and it keeps its port for the request: a port
@@ -725,9 +744,10 @@ mod tests {
         assert_eq!(klipy_gifs(api, "cat".into(), String::new()).await, Err("Failed to fetch".into()));
     }
 
+    #[cfg(feature = "klipy")]
     #[tokio::test]
     async fn klipy_key_and_live_endpoints() {
-        let key = klipy_key();
+        let key = klipy_key().expect("the default build carries the key");
         assert!(key.len() == 64 && key.bytes().all(|b| b.is_ascii_alphanumeric()));
         if std::env::var_os("KLIPY_LIVE").is_some() {
             let (featured, next) = klipy_gifs(KLIPY_API.into(), String::new(), String::new()).await.expect("KLIPY featured");
@@ -750,5 +770,24 @@ mod tests {
                 mp4.len()
             );
         }
+    }
+
+    /// The default build carries the KLIPY key, and the GIF picker can search.
+    #[cfg(feature = "klipy")]
+    #[test]
+    fn the_klipy_key_is_present_by_default() {
+        let key = klipy_key().expect("the default build carries the key");
+        assert_eq!(key.len(), 64);
+        assert!(klipy_available());
+    }
+
+    /// A build without the `klipy` feature carries no third-party key, and the GIF search reports it is unavailable.
+    #[cfg(not(feature = "klipy"))]
+    #[tokio::test]
+    async fn a_build_without_the_feature_carries_no_klipy_key() {
+        assert!(klipy_key().is_none());
+        assert!(!klipy_available());
+        let err = klipy_gifs(KLIPY_API.into(), "cat".into(), String::new()).await.expect_err("no key");
+        assert_eq!(err, "GIF search is not available in this build.");
     }
 }

@@ -1,0 +1,65 @@
+# Supply-chain policy for `cargo deny`, run by the `supply-chain` CI job. The checks are advisories (known
+# vulnerabilities), licenses (the allowlist below), bans (duplicate versions and wildcards), and sources (only the
+# crates.io registry and the in-tree `vendor/` path dependencies).
+
+[advisories]
+version = 2
+# Known advisories that need a dependency upgrade to fix; they are tracked as a follow-up, and the check stays
+# active for new ones. Remove an ID here once its fix lands.
+ignore = [
+    "RUSTSEC-2026-0459", # libsqlite3-sys: bundled SQLite CVE-2026-119375 (needs rusqlite 0.41 / libsqlite3-sys 0.39)
+    "RUSTSEC-2026-0543", # chrono: unmaintained
+    "RUSTSEC-2026-0592", # url: Url::origin() stack overflow on nested blob: URLs
+    "RUSTSEC-2026-0620", # AVX-512 scalar multiplication arithmetic bug
+    "RUSTSEC-2026-0649", # serde_json: RawValue from a Map skips JSON validation
+    "RUSTSEC-2026-0650", # serde_json: parsing Value from untrusted input can overflow the stack
+    "RUSTSEC-2026-0659", # serde_json: a bool in a map key can produce a non-UTF-8 error message
+    "RUSTSEC-2026-0699", # matrix-sdk-crypto: cross-signing master signing key (needs >=0.20.1)
+    "RUSTSEC-2026-0700", # matrix-sdk-crypto: an in-progress SAS verification can be replaced
+    "RUSTSEC-2026-0701", # matrix-sdk-crypto: QR verification can inject a master signing key
+    "RUSTSEC-2026-0702", # matrix-sdk-crypto: a recovery key can mark a homeserver identity as verified
+    "RUSTSEC-2026-0703", # matrix-sdk-crypto: in-room verification invites can access encrypted history
+    "RUSTSEC-2026-0704", # matrix-sdk-crypto: messages can be sent unencrypted in a new encrypted room
+    "RUSTSEC-2026-0724", # zbus: an unknown header field can cut a program off from D-Bus
+    "RUSTSEC-2026-0740", # zbus: one message can cut a program off from D-Bus or use up its memory
+    "RUSTSEC-2026-0741", # zbus: untrusted data can use up memory or cause a panic
+]
+
+[licenses]
+version = 2
+# The allowlist of permissive licenses the dependencies may use. Anything else fails the check.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+# A crate whose license is not on the allowlist, with the reason.
+exceptions = []
+
+[bans]
+# Duplicate versions of a crate are common in a large dependency tree and are a warning, not a failure.
+multiple-versions = "warn"
+# The only version-less dependencies are the in-tree path dependencies of this workspace (beeper-core, beeper-api,
+# beeper-ui), which are pinned by path and never resolved from a registry, so cargo-deny reports them as wildcards.
+# No external dependency uses `version = "*"`. The rule stays on so any future wildcard is surfaced.
+wildcards = "warn"
+highlight = "all"
+skip = []
+skip-tree = []
+
+[sources]
+# Only the crates.io registry and the in-tree `vendor/` path dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
